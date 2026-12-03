@@ -7,7 +7,6 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		AC3295CD111A4DD5B65A8859 /* PhoneActionPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D039B6C9481491F994E1425 /* PhoneActionPopover.swift */; };
 		013585F79C97D6E65F640538 /* AppState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 298FAB80C5BC0B6C9A66BA37 /* AppState.swift */; };
 		0494C3E0859763A5DCE12199 /* LibraryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 612DAF57498F10E3ECFB0531 /* LibraryIndex.swift */; };
 		11CB1ADB41EC95D459533991 /* Playback in Frameworks */ = {isa = PBXBuildFile; productRef = 682EF63E4B55BBFECE99B2AC /* Playback */; };
@@ -29,6 +28,7 @@
 		9320C0FC37534E7894B8E61E /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = BCDBB645BCB64740A5A25039 /* Assets.xcassets */; };
 		A0E2FA04C4E51BB4C9A084C9 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 910FDA0B0407B97E7596AFAC /* Localizable.xcstrings */; };
 		AAC6309F74E8E90430A4F4B7 /* SourceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27F43C25D759528DF0311D9 /* SourceViews.swift */; };
+		AC3295CD111A4DD5B65A8859 /* PhoneActionPopover.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D039B6C9481491F994E1425 /* PhoneActionPopover.swift */; };
 		AE33F11D6F454C0BBD901BB0 /* InfoPlist.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 62456A9EA32A48BCA597CE76 /* InfoPlist.xcstrings */; };
 		B11EAFA3B9909D4DC9213199 /* Localizable.xcstrings in Resources */ = {isa = PBXBuildFile; fileRef = 910FDA0B0407B97E7596AFAC /* Localizable.xcstrings */; };
 		BF1BD49797A06833815B9D52 /* SourceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27F43C25D759528DF0311D9 /* SourceViews.swift */; };
@@ -37,13 +37,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		5D039B6C9481491F994E1425 /* PhoneActionPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneActionPopover.swift; sourceTree = "<group>"; };
 		0D994C10E2D59C4D84AC24D2 /* Tinytune.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = Tinytune.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		298FAB80C5BC0B6C9A66BA37 /* AppState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppState.swift; sourceTree = "<group>"; };
 		39D9EE064F7B4EC2B844F039 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 		4F26EC11087B944586761267 /* 听页.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = "听页.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		50C578EAD4CA4E643C697277 /* TinytuneApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TinytuneApp.swift; sourceTree = "<group>"; };
 		5A9425F45FD5D8984C34E316 /* Tinytune.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Tinytune.entitlements; sourceTree = "<group>"; };
+		5D039B6C9481491F994E1425 /* PhoneActionPopover.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneActionPopover.swift; sourceTree = "<group>"; };
 		612DAF57498F10E3ECFB0531 /* LibraryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryIndex.swift; sourceTree = "<group>"; };
 		62456A9EA32A48BCA597CE76 /* InfoPlist.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = InfoPlist.xcstrings; sourceTree = "<group>"; };
 		910FDA0B0407B97E7596AFAC /* Localizable.xcstrings */ = {isa = PBXFileReference; lastKnownFileType = text.json.xcstrings; path = Localizable.xcstrings; sourceTree = "<group>"; };
