@@ -312,7 +312,7 @@ public enum AudioScanner {
             guard directory.presence(of: path) == .file else { throw FolderError.scanChanged }
             do {
                 let url = try FolderAccess.readableFile(in: root, at: path)
-                _ = try await playableDuration(of: AVURLAsset(url: url))
+                _ = try await playableDuration(of: audioAsset(at: url))
             } catch InspectionError.unplayable { continue }
             catch is CancellationError { throw CancellationError() }
             catch { throw FolderError.scanChanged }
@@ -348,7 +348,7 @@ public enum AudioScanner {
     }
 
     public static func inspect(_ url: URL, path: RelativeAudioPath, sourceName: String? = nil) async throws -> ScannedAudio {
-        let asset = AVURLAsset(url: url)
+        let asset = audioAsset(at: url)
         let duration = try await playableDuration(of: asset)
         let common = (try? await asset.load(.commonMetadata)) ?? []
         let extra = (try? await asset.load(.metadata)) ?? []
@@ -373,6 +373,13 @@ public enum AudioScanner {
         else { artworkKey = nil }
         try Task.checkCancellation()
         return .init(path: path, metadata: .resolve(path, tags: tags, sourceName: sourceName), duration: duration, artworkKey: artworkKey, embeddedTags: tags)
+    }
+
+    private static func audioAsset(at url: URL) -> AVURLAsset {
+        // An unindexed VBR MP3 can have a substantially wrong estimated duration.
+        // Leave other formats on the normal scanning path.
+        let options = url.pathExtension.lowercased() == "mp3" ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : nil
+        return AVURLAsset(url: url, options: options)
     }
 
     private static func playableDuration(of asset: AVURLAsset) async throws -> Double {

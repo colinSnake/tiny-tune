@@ -104,14 +104,14 @@ public final class Player {
         if let current {
             songsHandoff = saved.songsHandoff.map { SongsHandoff(checkpoint: $0) }
             position = saved.position
-            duration = current.duration
             phase = saved.ended ? .ended : .paused
+            reconcileUnopenedTiming(with: current)
         }
         hasCheckpointContext = true
         lastSaved = saved
         publishSystemState()
-        // Do not leave removed library entries in the on-disk checkpoint until the next action.
-        if restored != saved.queue { persistCheckpoint() }
+        // Persist removed entries and invalid playback positions immediately.
+        if restored != saved.queue || position != saved.position { persistCheckpoint() }
     }
 
     public func checkpoint() {
@@ -283,23 +283,37 @@ public final class Player {
         load(track)
     }
 
-    /// Refresh displayed metadata without touching order, media, or position.
+    /// Refresh catalog metadata without reordering the queue or reopening audio.
     public func refreshCatalogMetadata(_ libraryTracks: [Track]) {
         guard !tracks.isEmpty else { return }
         if let requestedSongs = songsHandoff?.request?.tracks {
             let available = Dictionary(libraryTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             songsHandoff?.request?.tracks = requestedSongs.map { available[$0.id] ?? $0 }
         }
+        let previousPosition = position
         var changed = false
         for track in libraryTracks where tracks[track.id].map({ $0 != track }) == true {
             tracks[track.id] = track
-            if current?.id == track.id { current = track }
+            if let current, current.id == track.id {
+                self.current = track
+                if current.duration != track.duration { reconcileUnopenedTiming(with: track) }
+            }
             changed = true
         }
         if changed { updateUpcoming() }
+        if position != previousPosition { persistCheckpoint() }
         // Rescanning can rebuild a missing thumbnail at the same URL (same content hash).
         let retryArtwork = systemArtwork.retryIfMissing()
         if changed || retryArtwork { publishSystemState() }
+    }
+
+    private func reconcileUnopenedTiming(with track: Track) {
+        // An open item owns its timing; loading may be preparing another queue entry.
+        guard engine.currentItem == nil, phase != .loading else { return }
+        duration = track.duration
+        guard duration > 0 else { return }
+        if phase == .ended { position = duration }
+        else if position >= duration { position = 0 }
     }
 
     public func removeUpcoming(_ id: UUID) {
@@ -442,7 +456,9 @@ public final class Player {
             do {
                 let resource = try await resolver(track)
                 try Task.checkCancellation()
-                let asset = AVURLAsset(url: resource.url)
+                // Use the same precise timing as the scanner for unindexed VBR MP3s.
+                let options = resource.url.pathExtension.lowercased() == "mp3" ? [AVURLAssetPreferPreciseDurationAndTimingKey: true] : nil
+                let asset = AVURLAsset(url: resource.url, options: options)
                 // Verify the real duration when resuming; the indexed file may have changed.
                 let actualDuration = start > 0 ? try await asset.load(.duration).seconds : nil
                 try Task.checkCancellation()

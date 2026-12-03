@@ -519,6 +519,65 @@ final class PlaybackResumeTests: XCTestCase {
     }
 
     @MainActor
+    func testRescanRefreshesRestoredDurationWithoutOpeningAudio() async throws {
+        let old = try track("Current", duration: 20)
+        let next = try track("Next")
+        let corrected = Track(id: old.id, rootID: old.rootID, path: old.path, metadata: old.metadata, duration: 10)
+        for (savedPosition, expectedPosition) in [(6.0, 6.0), (11.5, 0.0)] {
+            let store = try tempStore()
+            try seed(store, ids: [old.id, next.id], currentID: old.id, position: savedPosition, repeatMode: .off)
+            let probe = ResolverProbe()
+            let player = Player(snapshotStore: store)
+            player.configure { _ in try await probe.open() }
+            player.restoreCheckpoint(tracks: [old, next])
+
+            player.refreshCatalogMetadata([corrected])
+
+            XCTAssertEqual(player.phase, .paused)
+            XCTAssertEqual(player.duration, 10)
+            XCTAssertEqual(player.position, expectedPosition)
+            XCTAssertEqual(try store.load()?.position, expectedPosition)
+            XCTAssertEqual(player.upcoming.map(\.id), [next.id])
+            let calls = await probe.calls
+            XCTAssertEqual(calls, 0)
+        }
+    }
+
+    @MainActor
+    func testRestoreReconcilesPositionWithAlreadyCorrectedDuration() throws {
+        let song = try track("Current", duration: 10)
+        for (ended, expectedPosition) in [(false, 0.0), (true, 10.0)] {
+            let store = try tempStore()
+            try seed(store, ids: [song.id], currentID: song.id, position: 11.5, repeatMode: .off, ended: ended)
+            let player = Player(snapshotStore: store)
+            player.restoreCheckpoint(tracks: [song])
+            XCTAssertEqual(player.phase, ended ? .ended : .paused)
+            XCTAssertEqual(player.duration, 10)
+            XCTAssertEqual(player.position, expectedPosition)
+            XCTAssertEqual(try store.load()?.position, expectedPosition)
+        }
+    }
+
+    @MainActor
+    func testRescanDoesNotReplaceMeasuredDurationOfOpenAudio() async throws {
+        let store = try tempStore()
+        let audio = try fixture(store, "rescan-open-audio", seconds: 12)
+        let old = try track("Current", duration: 20)
+        let corrected = Track(id: old.id, rootID: old.rootID, path: old.path, metadata: old.metadata, duration: 10)
+        let player = Player(snapshotStore: store)
+        player.volume = 0
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        defer { player.pause() }
+        player.play(old, in: [old])
+        try await wait { player.phase == .playing }
+        player.pause()
+        player.refreshCatalogMetadata([corrected])
+        XCTAssertEqual(player.current?.duration, 10)
+        XCTAssertEqual(player.duration, 12, accuracy: 0.05)
+        XCTAssertEqual(player.phase, .paused)
+    }
+
+    @MainActor
     func testMissingCurrentRetainsOnlyTheUnplayedTail() async throws {
         let store = try tempStore()
         let tracks = try [track("History"), track("Deleted current"), track("Upcoming")]
