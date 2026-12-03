@@ -193,12 +193,13 @@ export class BilibiliDiscovery implements SongCatalog {
     return this.record(video, part);
   }
 
-  async mp3Source(id: string, signal: AbortSignal) {
+  async mp3Source(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string) {
     const { video, part } = await this.selected(id, signal);
     const blocked = this.audioBlock(video, part);
     if (blocked) throw blocked;
-    const source = this.record(video, part).track;
-    const track = source.lyricIdentity ? { ...source, ...source.lyricIdentity } : source;
+    const { lyricIdentity, ...source } = this.record(video, part).track;
+    const originalTitle = lyricIdentity?.title ?? source.title;
+    const track = { ...source, ...lyricIdentity, title: manualTitle ?? originalTitle };
     // Keep the raw post title only for recognizing existing legacy files.
     const downloadTitle = this.sourceTitle(video, part);
     const url = `https://www.bilibili.com/video/${video.bvid}/?p=${part.page}`;
@@ -216,14 +217,14 @@ export class BilibiliDiscovery implements SongCatalog {
         throw new Error('Invalid cover image');
       } catch { signal.throwIfAborted(); coverIssue = 'unavailable'; }
     };
-    return { track, downloadTitle, get coverIssue() { return coverIssue; }, audio: async () => {
+    return { track, downloadTitle, originalTitle, get coverIssue() { return coverIssue; }, audio: async () => {
       const [bytes, picture] = await Promise.all([this.media.audio(url, part.duration, this.approvals.get(id)?.hash, signal), cover()]);
-      return tagSongMp3(bytes, track, picture);
+      return tagSongMp3(bytes, !track.artist.trim() && manualArtist ? { ...track, artist: manualArtist } : track, picture);
     } };
   }
 
-  async mp3(id: string, signal: AbortSignal) {
-    const { track, downloadTitle, audio } = await this.mp3Source(id, signal);
+  async mp3(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string) {
+    const { track, downloadTitle, audio } = await this.mp3Source(id, signal, manualArtist, manualTitle);
     return { track, downloadTitle, body: await audio() };
   }
 

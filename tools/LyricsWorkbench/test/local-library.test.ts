@@ -53,6 +53,36 @@ async function fixture(t: TestContext, options: { online?: LyricCandidate[]; off
   return { app, root, dir, file, lyrics, audio, search, lookup, save, searches };
 }
 
+test('local lyric lookup only uses the explicitly selected source and preserves the sidecar', async t => {
+  const f = await fixture(t);
+  const [{ id }] = (await f.search()).json().tracks;
+  const lookup = (lyricSource: string, searchTiming = false) => f.app.inject({ method: 'POST',
+    url: `/api/local-library/${id}/lyrics`, headers, payload: { lyricSource, searchTiming } });
+
+  assert.equal((await lookup('unknown')).statusCode, 400);
+  const recording = await lookup('recording');
+  assert.equal(recording.statusCode, 200, recording.body);
+  assert.equal(recording.json().result.status, 'missing');
+  assert.deepEqual(f.searches, []);
+  const online = await lookup('lrclib');
+  assert.equal(online.statusCode, 200, online.body);
+  assert.equal(online.json().result.candidate.id, candidate.id);
+  assert.deepEqual(f.searches, ['Local Song Local Singer']);
+  await assert.rejects(readFile(f.lyrics), { code: 'ENOENT' });
+
+  const original = 'Original fixture line\nSecond fixture line';
+  await writeFile(f.lyrics, original);
+  const plain = await lookup('recording', true);
+  assert.equal(plain.json().result.candidate.plain, original);
+  assert.equal(plain.json().timing, undefined);
+  assert.equal(f.searches.length, 1);
+  const timing = await lookup('lrclib', true);
+  assert.equal(timing.json().result.candidate.plain, original);
+  assert.equal(timing.json().timing.candidates[0].id, candidate.id);
+  assert.equal(f.searches.length, 2);
+  assert.equal(await readFile(f.lyrics, 'utf8'), original);
+});
+
 test('local artist search reads real audio tags but reports the actual directory; verified LRC saves next to the untouched audio', async t => {
   const f = await fixture(t);
   const res = await f.search();

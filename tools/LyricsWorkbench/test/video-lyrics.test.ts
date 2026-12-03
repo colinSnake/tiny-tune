@@ -14,6 +14,12 @@ test('numbered parts are cleaned but mixed-artist collections do not invent a si
   assert.deepEqual(videoSongIdentity('1. 歌曲', '【伍佰、任贤齐合集】'), { title: '歌曲', artist: '' });
 });
 
+test('space-separated part numbers are ignored for corroborated credits, not for song titles', () => {
+  assert.deepEqual(videoSongIdentity('03 测试歌手 - 测试歌曲', '【测试歌手】精选歌曲合集'), { title: '测试歌曲', artist: '测试歌手' });
+  assert.deepEqual(videoSongIdentity('12 楼 - 王力宏', '【4K】王力宏經典合集'), { title: '12 楼', artist: '王力宏' });
+  assert.deepEqual(videoSongIdentity('王力宏 - 12 楼', '【4K】王力宏經典合集'), { title: '12 楼', artist: '王力宏' });
+});
+
 test('video lyric lookup reads clear credits without changing the source title', () => {
   for (const title of [
     '《告白气球》周杰伦丨百万级录音棚试听丨【Hi-Res无损】',

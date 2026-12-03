@@ -9,6 +9,7 @@ import { tagSongMp3 } from '../src/song-metadata';
 import { BilibiliDiscovery } from '../src/bilibili-discovery';
 import { createServer } from '../src/server';
 import type { SongDetail } from '../src/song-types';
+import { uncreditedVideoSavePayload, videoArtistRequests } from '../app/workbench-save-confirmation';
 const recording: SongDetail = { provider: 'bilibili-video', id: 'BV1FPjy6TEiE-1', title: '晴天', artist: '周杰伦', album: '合集 · 第 1 P', duration: 270,
   availability: 'audio-only', sourceUrl: 'https://www.bilibili.com/video/BV1FPjy6TEiE/', licenseUrl: null, previewUrl: null, lyrics: null };
 test('real Jay Chou numbered posts keep performer and song separate', () => {
@@ -18,6 +19,13 @@ test('real Jay Chou numbered posts keep performer and song separate', () => {
 });
 test('mixed collections never invent one performer', () => {
   assert.deepEqual(videoSongIdentity('1.兰亭序', '【周杰伦、林俊杰合集】'), { title: '兰亭序', artist: '' });
+});
+test('editorial collection names are not used as performer credits', () => {
+  for (const parent of ['盘点李健的经典歌曲合集', '【回顧李健合集】', '細數李健金曲大全']) {
+    assert.deepEqual(videoSongIdentity('5.异乡人', parent), { title: '异乡人', artist: '' });
+    assert.deepEqual(videoSongIdentity('6.当你老了 - 李健', parent), { title: '当你老了', artist: '李健' });
+  }
+  assert.deepEqual(videoSongIdentity('5.异乡人', '李健经典歌曲合集'), { title: '异乡人', artist: '李健' });
 });
 test('an explicitly matched video lyric is saved as plain text without pretending to be synchronized', async t => {
   const root = await mkdtemp(join(tmpdir(), 'tinytune-save-regression-'));
@@ -55,7 +63,8 @@ async function videoSaveFixture(t: import('node:test').TestContext) {
       title: '精选【陈势安】经典歌曲合集！分集播放，带歌词，无损音质，推荐收藏！！！',
       state: 0, rights: { download: 1 }, pages: [{ page: 1, cid: 31, part: '天后-陈势安', duration: 8 },
         { page: 2, cid: 32, part: '心之所往-陈势安', duration: 8 }] } }) });
-  const app = await createServer({ bilibiliVideos, localLibraryRoot: root, localLyricSearch: async () => [] });
+  let lyricSearches = 0;
+  const app = await createServer({ bilibiliVideos, localLibraryRoot: root, localLyricSearch: async () => { lyricSearches++; return []; } });
   t.after(() => app.close());
   const headers = { host: '127.0.0.1:9120', origin: 'http://127.0.0.1:9120' };
   const place = async (folder: string, name: string, bytes: Buffer) => {
@@ -64,13 +73,49 @@ async function videoSaveFixture(t: import('node:test').TestContext) {
     await writeFile(join(dir, `${name}.mp3`), bytes);
     await writeFile(join(dir, `${name}.lrc`), '测试原歌词');
   };
-  const save = async () => {
-    const res = await app.inject({ method: 'POST', url: `/api/songs/${track.provider}/${track.id}/save`, headers, payload: {} });
+  const save = async (payload = {}) => {
+    const res = await app.inject({ method: 'POST', url: `/api/songs/${track.provider}/${track.id}/save`, headers, payload });
     assert.equal(res.statusCode, 200, res.body);
     return res.json();
   };
-  return { root, track, current, different, place, save, fetches: () => fetches };
+  return { root, track, current, different, place, save, fetches: () => fetches, lyricSearches: () => lyricSearches };
 }
+
+test('numbered Wang Leehom parts save to one artist directory instead of song directories', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tinytune-numbered-parts-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bvid = 'BV1WCdhYgEmm';
+  const parts = [[1, '天地龍鱗'], [12, '唯一'], [3, '我們的歌'], [17, '改變自己']] as const;
+  const bilibiliVideos = new BilibiliDiscovery({ spacing: 0,
+    media: { available: true, audio: async () => Buffer.from('fixture recording') },
+    request: async () => Response.json({ code: 0, data: {
+      bvid, title: '【4K】王力宏經典合集', state: 0, rights: { download: 1 },
+      pages: parts.map(([page, title]) => ({ page, cid: 100 + page, duration: 200, part: `${String(page).padStart(2, '0')} 王力宏 - ${title}` })),
+    } }) });
+  const app = await createServer({ bilibiliVideos, localLibraryRoot: root });
+  t.after(() => app.close());
+  for (const [page, title] of parts) {
+    const res = await app.inject({ method: 'POST', url: `/api/songs/bilibili-video/${bvid}-${page}/save`,
+      headers: { host: '127.0.0.1:9120', origin: 'http://127.0.0.1:9120' }, payload: { lyricSource: 'recording' } });
+    assert.equal(res.statusCode, 200, res.body);
+    assert.equal(res.json().audio, `王力宏/${title}.mp3`);
+    assert.equal(res.json().status, 'saved');
+  }
+  assert.deepEqual(await readdir(root), ['王力宏']);
+  assert.deepEqual((await readdir(join(root, '王力宏'))).sort(), parts.map(([, title]) => `${title}.mp3`).sort());
+});
+
+test('saving a video in recording-only mode saves audio without searching an external lyric source', async t => {
+  const f = await videoSaveFixture(t);
+  const res = await f.save({ lyricSource: 'recording' });
+  assert.equal(res.status, 'saved');
+  assert.equal(res.audio, '陈势安/天后.mp3');
+  assert.equal(res.lyrics, undefined);
+  assert.equal(res.lyricsIssue, 'missing');
+  assert.deepEqual(await readdir(join(f.root, '陈势安')), ['天后.mp3']);
+  assert.equal(f.fetches(), 1);
+  assert.equal(f.lyricSearches(), 0);
+});
 
 test('a source-tagged video with wrong legacy title and artist is reused at its actual location', async t => {
   const f = await videoSaveFixture(t);
@@ -120,6 +165,18 @@ test('an untagged copy moved by the user is reused only after comparing its MP3 
   await f.place('收藏', '另一录音', tagSongMp3(f.different, metadata));
   assert.deepEqual(await f.save(), { status: 'exists', audio: '收藏/一个副本.mp3', lyrics: '收藏/一个副本.lrc', lyricsKind: 'plain' });
   assert.equal(f.fetches(), 1);
+  assert.deepEqual(await readdir(f.root), ['收藏']);
+});
+
+test('editing the title still recognizes an untagged recording under its original clean title', async t => {
+  const f = await videoSaveFixture(t);
+  const bytes = tagSongMp3(f.current, { title: f.track.title, artist: f.track.artist });
+  await f.place('收藏', '之前的文件名', bytes);
+  const saved = await f.save({ manualTitle: '天后（修正）', lyricSource: 'recording' });
+  assert.equal(saved.status, 'exists');
+  assert.equal(saved.audio, '收藏/之前的文件名.mp3');
+  assert.equal(f.fetches(), 1, 'compare the audio data before reusing an untagged file');
+  assert.deepEqual(await readFile(join(f.root, saved.audio)), bytes);
   assert.deepEqual(await readdir(f.root), ['收藏']);
 });
 
@@ -388,9 +445,13 @@ for (const [artist, title] of [['Imagine Dragons', 'Believer'], ['陈奕迅', '�
     assert.equal(audioCalls, 0);
 
     const noLyrics = await save({ saveArtistHint: artist });
-    assert.equal(noLyrics.statusCode, 409, 'an uncredited save must not leave an audio-only partial library entry');
-    assert.equal(audioCalls, 0);
-    assert.deepEqual(await readdir(root), []);
+    assert.equal(noLyrics.statusCode, 200, noLyrics.body);
+    assert.equal(noLyrics.json().status, 'saved');
+    assert.equal(noLyrics.json().audio, `${artist}/${title}.mp3`);
+    assert.equal(noLyrics.json().lyrics, undefined);
+    assert.equal(noLyrics.json().lyricsIssue, 'missing');
+    assert.equal(audioCalls, 1);
+    assert.deepEqual(await readdir(join(root, artist)), [`${title}.mp3`]);
 
     lyricsAvailable = true;
     const saved = await save({ saveArtistHint: artist });
@@ -399,7 +460,8 @@ for (const [artist, title] of [['Imagine Dragons', 'Believer'], ['陈奕迅', '�
     assert.equal(saved.json().lyrics, `${artist}/${title}.lrc`);
     assert.equal(saved.json().lyricsKind, 'plain');
     assert.equal(await readFile(join(root, saved.json().lyrics), 'utf8'), 'First line\nSecond line');
-    assert.equal(audioCalls, 1);
+    assert.equal(saved.json().status, 'lyrics-added');
+    assert.equal(audioCalls, 2, 'verify that the new lyrics belong to the audio already on disk');
     assert.deepEqual(lyricQueries, [`${title} ${artist}`, `${title} ${artist}`]);
     const { track: sourceTrack } = await discovery.detail(`${bvid}-1`, new AbortController().signal);
     assert.equal(sourceTrack.artist, '', 'the search hint must not become the source recording credit');
@@ -438,4 +500,187 @@ test('a batch of six Eason songs saves with lyrics without source-credit confirm
   assert.deepEqual(lyricQueries, titles.map(title => `${title} 陈奕迅`));
   assert.equal((await readdir(join(root, '陈奕迅'))).filter(name => name.endsWith('.mp3')).length, 6);
   assert.equal((await readdir(join(root, '陈奕迅'))).filter(name => name.endsWith('.lrc')).length, 6);
+});
+
+
+test('manual artists outside the automatic allowlist resume saving and MP3 export without changing source credits', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tinytune-manual-artist-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bvid = 'BV1FPjy6TEiE', title = 'Love Story', artist = 'Taylor Swift';
+  const frame = Buffer.alloc(417); frame.set([255, 251, 144, 100]);
+  const audio = Buffer.concat(Array.from({ length: 306 }, () => frame));
+  let audioCalls = 0, lyricsAvailable = false;
+  const queries: string[] = [];
+  const discovery = new BilibiliDiscovery({ spacing: 0,
+    media: { available: true, audio: async () => { audioCalls++; return audio; } },
+    request: async () => Response.json({ code: 0, data: { bvid, title, state: 0, rights: { download: 1 },
+      pages: [{ page: 1, cid: 31, part: title, duration: 204 }] } }),
+  });
+  const app = await createServer({ bilibiliVideos: discovery, localLibraryRoot: root,
+    localLyricSearch: async query => {
+      queries.push(query);
+      return lyricsAvailable ? [{ id: 801, title, artist, album: '', duration: 204, instrumental: false,
+        synced: '', plain: 'We were both young\nWhen I first saw you' }] : [];
+    } });
+  t.after(() => app.close());
+  const headers = { host: '127.0.0.1:9120', origin: 'http://127.0.0.1:9120' };
+  const save = (payload: object) => app.inject({ method: 'POST', url: `/api/songs/bilibili-video/${bvid}-1/save`, headers, payload });
+  for (const manualArtist of ['', '  ', '../Taylor Swift', 'Taylor/Swift', 'Taylor\\Swift', 'Taylor／Swift', '．．', 'Taylor\nSwift', '.', '..', 'x'.repeat(121), 42, null]) {
+    const invalid = await save({ manualArtist });
+    assert.equal(invalid.statusCode, 400, JSON.stringify(manualArtist));
+  }
+  assert.equal(audioCalls, 0);
+  assert.deepEqual(await readdir(root), []);
+  const noLyrics = await save({ manualArtist: artist });
+  assert.equal(noLyrics.statusCode, 200, noLyrics.body);
+  assert.equal(noLyrics.json().status, 'saved');
+  assert.equal(noLyrics.json().audio, `${artist}/${title}.mp3`);
+  assert.equal(noLyrics.json().lyrics, undefined);
+  assert.equal(noLyrics.json().lyricsIssue, 'missing');
+  assert.equal(audioCalls, 1);
+  assert.deepEqual(await readdir(join(root, artist)), [`${title}.mp3`]);
+  lyricsAvailable = true;
+  const saved = await save({ manualArtist: `  ${artist}  ` });
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().audio, `${artist}/${title}.mp3`);
+  assert.equal(saved.json().lyrics, `${artist}/${title}.lrc`);
+  assert.equal(saved.json().status, 'lyrics-added');
+  assert.equal(audioCalls, 2, 'verify that the new lyrics belong to the audio already on disk');
+  assert.deepEqual(queries, [`${title} ${artist}`, `${title} ${artist}`]);
+  const { parseBuffer } = await import('music-metadata');
+  assert.equal((await parseBuffer(await readFile(join(root, saved.json().audio)), 'audio/mpeg')).common.artist, artist);
+  const exported = await app.inject({ method: 'POST', url: `/api/songs/bilibili-video/${bvid}-1/mp3`, headers,
+    payload: { manualArtist: artist } });
+  assert.equal(exported.statusCode, 200, exported.body);
+  assert.equal((await parseBuffer(exported.rawPayload, 'audio/mpeg')).common.artist, artist);
+  assert.equal((await discovery.detail(`${bvid}-1`, new AbortController().signal)).track.artist, '');
+  const repeated = await save({ manualArtist: artist });
+  assert.equal(repeated.statusCode, 200, repeated.body);
+  assert.equal(repeated.json().status, 'exists');
+  assert.deepEqual(await readdir(join(root, artist)), [`${title}.lrc`, `${title}.mp3`]);
+});
+
+
+test('manual artists cannot replace an explicitly credited performer in saved files or downloads', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tinytune-manual-credit-protection-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bvid = 'BV1FPjy6TEiE';
+  const frame = Buffer.alloc(417); frame.set([255, 251, 144, 100]);
+  const audio = Buffer.concat(Array.from({ length: 306 }, () => frame));
+  const discovery = new BilibiliDiscovery({ spacing: 0,
+    media: { available: true, audio: async () => audio },
+    request: async () => Response.json({ code: 0, data: { bvid, title: '周杰伦-晴天', state: 0, rights: { download: 1 },
+      pages: [{ page: 1, cid: 31, part: '周杰伦-晴天', duration: 204 }] } }),
+  });
+  const queries: string[] = [];
+  const app = await createServer({ bilibiliVideos: discovery, localLibraryRoot: root,
+    localLyricSearch: async query => { queries.push(query); return []; } });
+  t.after(() => app.close());
+  const headers = { host: '127.0.0.1:9120', origin: 'http://127.0.0.1:9120' };
+  const request = (mode: string) => app.inject({ method: 'POST', url: `/api/songs/bilibili-video/${bvid}-1/${mode}`, headers,
+    payload: { manualArtist: 'Taylor Swift' } });
+  const saved = await request('save');
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().audio, '周杰伦/晴天.mp3');
+  const exported = await request('mp3');
+  assert.equal(exported.statusCode, 200);
+  const { parseBuffer } = await import('music-metadata');
+  for (const bytes of [await readFile(join(root, saved.json().audio)), exported.rawPayload]) {
+    assert.equal((await parseBuffer(bytes, 'audio/mpeg')).common.artist, '周杰伦');
+  }
+  assert.deepEqual(queries, ['晴天 周杰伦']);
+  assert.deepEqual(await readdir(root), ['周杰伦']);
+});
+
+
+test('a manual video title controls lyric lookup, new local files and MP3 tags without changing source or existing recordings', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tinytune-manual-title-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const bvid = 'BV1FPjy6TEiE';
+  const title = '进阶', artist = '林俊杰';
+  const frame = Buffer.alloc(417); frame.set([255, 251, 144, 100]);
+  const audio = Buffer.concat(Array.from({ length: 306 }, () => frame));
+  const original = '林俊杰《进阶》《吞噬星空 第3季》片头曲';
+  let audioRequests = 0;
+  const discovery = new BilibiliDiscovery({ spacing: 0, media: { available: true, audio: async () => { audioRequests++; return audio; } },
+    request: async () => Response.json({ code: 0, data: { bvid, title: original, state: 0, rights: { download: 1 },
+      pages: [{ page: 1, cid: 1, part: original, duration: 8 }] } }) });
+  const queries: string[] = [];
+  const app = await createServer({ bilibiliVideos: discovery, localLibraryRoot: root, localLyricSearch: async query => {
+    queries.push(query);
+    return [{ id: 99, title, artist, album: '', duration: 8, instrumental: false, synced: '', plain: '测试歌词第一行\n测试歌词第二行' }];
+  } });
+  t.after(() => app.close());
+  const headers = { host: '127.0.0.1:9120', origin: 'http://127.0.0.1:9120' };
+  const request = (mode: string, manualTitle: unknown) => app.inject({ method: 'POST', url: `/api/songs/bilibili-video/${bvid}-1/${mode}`,
+    headers, payload: { manualTitle, manualArtist: artist, lyricSource: 'lrclib' } });
+  for (const badTitle of ['', '..', '../进阶', '全角／路径', '带\n控制符', 'x'.repeat(121), 42, null]) {
+    assert.equal((await request('save', badTitle)).statusCode, 400, JSON.stringify(badTitle));
+  }
+  assert.equal(audioRequests, 0);
+  const saved = await request('save', `  ${title}  `);
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.equal(saved.json().audio, `${artist}/${title}.mp3`);
+  assert.equal(saved.json().lyrics, `${artist}/${title}.lrc`);
+  assert.equal(await readFile(join(root, saved.json().lyrics), 'utf8'), '测试歌词第一行\n测试歌词第二行');
+  assert.deepEqual(queries, [`${title} ${artist}`]);
+  const recorded = await readFile(join(root, saved.json().audio));
+  const exported = await request('mp3', title);
+  assert.equal(exported.statusCode, 200, exported.body);
+  assert.match(exported.headers['content-disposition']!, new RegExp(`${encodeURIComponent(title)}\\.mp3$`));
+  const { parseBuffer } = await import('music-metadata');
+  for (const bytes of [recorded, exported.rawPayload]) {
+    const { common } = await parseBuffer(bytes, 'audio/mpeg');
+    assert.equal(common.title, title);
+    assert.equal(common.artist, artist);
+  }
+  const before = (await discovery.detail(`${bvid}-1`, new AbortController().signal)).track;
+  assert.equal(before.title, original);
+  const repeat = await request('save', '另一个歌名');
+  assert.equal(repeat.statusCode, 200, repeat.body);
+  assert.equal(repeat.json().status, 'exists');
+  assert.equal(repeat.json().audio, `${artist}/${title}.mp3`);
+  assert.deepEqual(await readFile(join(root, repeat.json().audio)), recorded);
+  assert.deepEqual((await readdir(join(root, artist))).sort(), [`${title}.lrc`, `${title}.mp3`]);
+});
+
+
+test('all six reviewed songs save under the correct artist and missing lyrics never block the recording', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'tinytune-video-review-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const artist = '李健';
+  const titles = ['贝加尔湖畔', '风吹麦浪', '假如爱有天意', '传奇', '异乡人', '当你老了'];
+  const ids = ['BV1eL411y7dn', 'BV1ex1pzXEm1'];
+  const frame = Buffer.alloc(417); frame.set([255, 251, 144, 100]);
+  const audio = Buffer.concat(Array.from({ length: 306 }, () => frame));
+  const discovery = new BilibiliDiscovery({ spacing: 0, media: { available: true, audio: async () => audio }, request: async input => {
+    const bvid = new URL(String(input)).searchParams.get('bvid')!;
+    const editorial = bvid === ids[1];
+    return Response.json({ code: 0, data: { bvid, title: editorial ? '盘点李健的经典歌曲合集' : '李健经典歌曲合集',
+      state: 0, rights: { download: 1 }, pages: titles.map((title, index) => ({ page: index + 1, cid: index + 1, part: `${index + 1}.${title}`, duration: 8 })) } });
+  } });
+  const queries: string[] = [];
+  const app = await createServer({ bilibiliVideos: discovery, localLibraryRoot: root, localLyricSearch: async query => {
+    queries.push(query);
+    return query === `异乡人 ${artist}` ? [{ id: 99, title: '异乡人', artist, album: '', duration: 8, instrumental: false,
+      synced: '[00:01.00]测试歌词第一行\n[00:05.00]测试歌词第二行', plain: '测试歌词第一行\n测试歌词第二行' }] : [];
+  } });
+  t.after(() => app.close());
+  const tracks = await Promise.all(titles.map(async (_, index) => (await discovery.detail(`${ids[index < 4 ? 0 : 1]}-${index + 1}`, new AbortController().signal)).track));
+  assert.deepEqual(videoArtistRequests(tracks, artist), tracks);
+  assert.deepEqual(tracks.map(track => track.artist), [artist, artist, artist, artist, '', '']);
+  const headers = { host: '127.0.0.1:9120', origin: 'http://127.0.0.1:9120' };
+  for (const [index, track] of tracks.entries()) {
+    const row = { kind: 'song', key: `${track.provider}:${track.id}`, track, versions: [] } as const;
+    const response = await app.inject({ method: 'POST', url: `/api/songs/${track.provider}/${track.id}/save`, headers,
+      payload: { lyricSource: 'lrclib', ...uncreditedVideoSavePayload({ ...row, versions: [] }, artist, { manualArtist: artist }) } });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(response.json().audio, `${artist}/${titles[index]}.mp3`);
+    assert.equal(response.json().lyricsIssue, index === 4 ? undefined : 'missing');
+    assert.equal(response.json().lyrics, index === 4 ? `${artist}/异乡人.lrc` : undefined);
+  }
+  assert.deepEqual(queries, titles.map(title => `${title} ${artist}`));
+  assert.deepEqual(await readdir(root), [artist]);
+  assert.deepEqual((await readdir(join(root, artist))).sort(), [...titles.map(title => `${title}.mp3`), '异乡人.lrc'].sort());
+  assert.equal(await readFile(join(root, artist, '异乡人.lrc'), 'utf8'), '测试歌词第一行\n测试歌词第二行');
 });

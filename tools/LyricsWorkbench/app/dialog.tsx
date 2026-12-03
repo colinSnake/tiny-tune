@@ -1,9 +1,9 @@
-import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type ComponentProps, type ReactNode, type RefObject } from 'react';
 import { Icon } from './ui';
 
-export function WorkbenchDialog({ title, description, icon, eyebrow = '听页 / 歌曲与歌词工作台', onDismiss, children }: {
+export function WorkbenchDialog({ title, description, icon, eyebrow = '听页 / 歌曲与歌词工作台', onDismiss, initialFocus, children }: {
   title: string; description: string; icon: ComponentProps<typeof Icon>['name']; eyebrow?: string;
-  onDismiss: () => void; children: ReactNode;
+  onDismiss: () => void; initialFocus?: RefObject<HTMLElement | null>; children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -12,11 +12,12 @@ export function WorkbenchDialog({ title, description, icon, eyebrow = '听页 / 
     if (!current) return;
     const opener = document.activeElement;
     current.showModal();
+    initialFocus?.current?.focus();
     return () => {
       current.close();
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     };
-  }, []);
+  }, [initialFocus]);
 
   return <dialog ref={dialog} className="workbench-dialog" aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}
     onCancel={event => { event.preventDefault(); onDismiss(); }}>

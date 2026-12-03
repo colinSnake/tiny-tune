@@ -1,0 +1,63 @@
+.wb-toast-stack {
+  position:fixed;
+  z-index:100;
+  inset-block-start:max(16px,env(safe-area-inset-top));
+  inset-inline-start:50%;
+  transform:translateX(-50%);
+  inline-size:min(390px,calc(100vw - 32px));
+  display:grid;
+  gap:8px;
+  pointer-events:none;
+}
+.wb-toast {
+  --toast-paper:#fff;
+  --toast-ink:#241c2c;
+  --toast-line:#e7e1eb;
+  display:grid;
+  grid-template-columns:auto minmax(0,1fr) auto;
+  align-items:start;
+  gap:10px;
+  padding:12px 10px 12px 13px;
+  border:1px solid var(--toast-line);
+  border-inline-start:3px solid var(--toast-accent);
+  border-radius:12px;
+  background:var(--toast-paper);
+  color:var(--toast-ink);
+  box-shadow:0 8px 26px #25183122;
+  font-size:13px;
+  line-height:1.5;
+  pointer-events:auto;
+  animation:wb-toast-enter 220ms cubic-bezier(.2,.8,.2,1) both;
+}
+.wb-toast[data-exiting="true"] { animation:wb-toast-exit 180ms ease-in both; pointer-events:none; }
+@keyframes wb-toast-enter {
+  from { opacity:0; transform:translateY(-16px); }
+  to { opacity:1; transform:translateY(0); }
+}
+@keyframes wb-toast-exit {
+  from { opacity:1; transform:translateY(0); }
+  to { opacity:0; transform:translateY(-12px); }
+}
+@media (prefers-reduced-motion:reduce) {
+  .wb-toast, .wb-toast[data-exiting="true"] { animation:none; }
+}
+.wb-toast[data-kind="success"] { --toast-accent:#147446; }
+.wb-toast[data-kind="info"] { --toast-accent:#1d5cb0; }
+.wb-toast[data-kind="warning"] { --toast-accent:#a34a0b; }
+.wb-toast[data-kind="error"] { --toast-accent:#b82d47; }
+html[data-wb-theme="dark"] .wb-toast { --toast-paper:#2c2336; --toast-ink:#f4edf8; --toast-line:#4b3d59; box-shadow:0 8px 26px #09060d66; }
+html[data-wb-theme="dark"] .wb-toast[data-kind="success"] { --toast-accent:#72d5a3; }
+html[data-wb-theme="dark"] .wb-toast[data-kind="info"] { --toast-accent:#91bfff; }
+html[data-wb-theme="dark"] .wb-toast[data-kind="warning"] { --toast-accent:#ffb878; }
+html[data-wb-theme="dark"] .wb-toast[data-kind="error"] { --toast-accent:#ffa2b1; }
+.wb-toast-icon { margin-block-start:2px; color:var(--toast-accent); }
+.wb-toast-body p { margin:0; overflow-wrap:anywhere; }
+.wb-toast-close, .wb-toast-retry { min-height:24px; border:0; border-radius:4px; background:transparent; font:inherit; cursor:pointer; }
+.wb-toast-close { display:grid; place-items:center; min-width:24px; padding:0; color:inherit; }
+.wb-toast-retry { margin-block-start:4px; padding:0 3px; color:var(--toast-accent); font-weight:650; text-decoration:underline; }
+.wb-toast-retry:disabled { color:inherit; opacity:.65; cursor:default; text-decoration:none; }
+.wb-toast :focus-visible { outline:2px solid var(--toast-accent); outline-offset:2px; }
+@media (forced-colors:active) {
+  .wb-toast { border-color:CanvasText; }
+  .wb-toast-icon, .wb-toast-retry { color:LinkText; }
+}

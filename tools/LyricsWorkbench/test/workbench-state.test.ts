@@ -89,3 +89,22 @@ test('an artist-only search passes a whitelisted lyric hint without changing the
   assert.equal(data.track.artist, '', 'the query alias must not become the displayed recording credit');
   assert.deepEqual(data.result, result);
 });
+
+test('retrying online lyrics keeps the loaded audio and requests only the lyric endpoint', async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const song = { provider: 'bilibili-video' as const, id: 'BV1xN411x76o-1', title: '歌', artist: '歌手', album: '投稿', duration: 50,
+    availability: 'audio-only' as const, sourceUrl: 'https://example.com', licenseUrl: null, previewUrl: '/fixture.mp3', lyrics: null, bilibiliVideoId: 'BV1xN411x76o' };
+  const detail: WorkbenchDetail = { key: `${song.provider}:${song.id}`, track: { ...song, albums: [song.album] }, song, result: { status: 'missing' } };
+  const history: string[] = [];
+  globalThis.fetch = async (url, init) => {
+    history.push(`${init?.method} ${url}`);
+    return Response.json({ result: { status: 'missing' } });
+  };
+  const { refreshLyrics } = await import('../app/workbench-state');
+  const updated = await refreshLyrics(detail, new AbortController().signal, 'lrclib');
+  assert.equal(updated.song, song);
+  assert.deepEqual(history, [`POST /api/songs/bilibili-video/${song.id}/lyrics`]);
+  await refreshLyrics(detail, new AbortController().signal, 'recording');
+  assert.equal(history.length, 1, 'recording-only must never query LRCLIB');
+});

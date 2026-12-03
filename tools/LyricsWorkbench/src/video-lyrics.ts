@@ -24,9 +24,32 @@ export function videoLyricArtistHint(query: string): string | undefined {
   const normalized = normalize(value).replace(/[^\p{L}\p{N}]/gu, '');
   return ['梦龙乐队', '梦龙', 'imaginedragons'].includes(normalized) ? 'Imagine Dragons' : undefined;
 }
+
+/** User-confirmed names are not restricted to the automatic alias allowlist. */
+export function manualVideoArtist(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const artist = value.trim();
+  const normalized = value.normalize('NFKC');
+  if (!artist || artist.length > 120 || /^[. ]+$/u.test(normalized.trim()) || /[<>:"/\\|?*\p{Cc}\p{Cf}]/u.test(normalized)) return;
+  return videoLyricArtistHint(artist) ?? artist;
+}
+
+export type VideoMetadataOverride = { manualArtist?: string; manualTitle?: string };
+
+/** Keep the user's title spelling; portable filenames are derived separately. */
+export function manualVideoTitle(value: unknown): string | undefined {
+  if (typeof value !== 'string') return;
+  const title = value.trim();
+  const normalized = value.normalize('NFKC');
+  if (!title || title.length > 120 || /[\/\\\p{Cc}\p{Cf}]/u.test(normalized) || !/[^. <>:"|?*\s]/u.test(normalized)) return;
+  return title;
+}
+
 const collectionLabel = /^(?:(?:的|經典|经典|熱門|热门|精選|精选|國語|国语|粵語|粤语|全|歌曲|單曲|单曲|金曲|華語|华语|音樂|音乐|無損|无损|高清|超清|怀旧|懷舊|合[集輯])\s*)+$/u;
+// Editorial collection titles are not a recording credit (e.g. “盘点李健”).
+const editorialPrefix = /^(?:[盘盤][点點]|回[顾顧]|[细細][数數]|重[温溫])/u;
 const isPerformer = (value: string) => !!value.trim() && !variant.test(value) && !collectionLabel.test(value.trim()) &&
-  !/等人|群星|播放量|最高|[0-9]|精[选選]/u.test(value);
+  !editorialPrefix.test(value.trim()) && !/等人|群星|播放量|最高|[0-9]|精[选選]/u.test(value);
 
 /** Only strip a grouped credit when it begins with an independently known performer. */
 export function stripVideoCoCredits(title: string, artist: string): string {
@@ -58,13 +81,13 @@ export function videoSongIdentity(raw: string, collection?: string): { title: st
   // a collection title that happens to contain a different song name.
   if (edges.length) {
     const first = edges[0], last = edges.at(-1)!;
-    const lead = part.slice(0, first.index).trim(), tail = part.slice(last.index + last[0].length).trim();
-    if (knownPerformer.test(lead) && isPerformer(lead)) return { title: part.slice(first.index + first[0].length).trim(), artist: credit(lead) };
-    if (knownPerformer.test(tail) && isPerformer(tail)) return { title: part.slice(0, last.index).trim(), artist: credit(tail) };
-  }
-  if (credits.size && edges.length) {
-    const first = edges[0], last = edges.at(-1)!;
-    const lead = credit(part.slice(0, first.index)), tail = credit(part.slice(last.index + last[0].length));
+    const leadText = part.slice(0, first.index).trim(), tailText = part.slice(last.index + last[0].length).trim();
+    // Some collections prefix the credit with a track number and a space (no punctuation).
+    // Ignore the number only for credit recognition, not in titles such as "12 Floor".
+    const leadCredit = collection ? leadText.replace(/^\d{1,4}\s+/u, '') : leadText;
+    if (knownPerformer.test(leadCredit) && isPerformer(leadCredit)) return { title: part.slice(first.index + first[0].length).trim(), artist: credit(leadCredit) };
+    if (knownPerformer.test(tailText) && isPerformer(tailText)) return { title: part.slice(0, last.index).trim(), artist: credit(tailText) };
+    const lead = credit(leadCredit), tail = credit(tailText);
     if (credits.has(lead) !== credits.has(tail)) {
       const atEnd = credits.has(tail);
       const name = (atEnd ? part.slice(0, last.index) : part.slice(first.index + first[0].length)).trim();

@@ -2,6 +2,8 @@ import { SongArchivePaths, songBundleStem, songStem } from '../src/song-archive'
 import { validatedLyricKind } from '../src/lyric-quality';
 import type { LyricScript } from '../src/lyric-script';
 import type { SongSummary } from '../src/song-types';
+import type { VideoMetadataOverride } from '../src/video-lyrics';
+import { videoMetadataPayload } from './workbench-save-confirmation';
 import { checked, failure, RequestFailure, type Failure } from './song-requests';
 
 export const songKey = (track: SongSummary) => `${track.provider}:${track.id}`;
@@ -24,13 +26,19 @@ export function glyphNotice(value: unknown) {
 export type BatchProgress = { current: number; total: number; title?: string };
 export type BatchResult = { archive: Blob | null; completed: { item: SongSummary; audio: Blob }[]; remaining: SongSummary[]; residualGlyphs: string[]; error?: Failure };
 
-export async function fetchSongFile(item: SongSummary, signal: AbortSignal, request: FetchSong = fetch, lyricScript?: LyricScript): Promise<SongFile> {
+export const songWithManualMetadata = (item: SongSummary, { manualArtist, manualTitle }: VideoMetadataOverride = {}): SongSummary => ({
+  ...item, artist: manualArtist ?? item.artist, title: manualTitle ?? item.title,
+});
+
+export async function fetchSongFile(item: SongSummary, signal: AbortSignal, request: FetchSong = fetch, lyricScript?: LyricScript, metadata?: VideoMetadataOverride): Promise<SongFile> {
   signal.throwIfAborted();
   if (!canDownload(item)) throw new RequestFailure('这个结果没有可下载的音频。');
   const mp3 = item.availability === 'audio-only';
   const type = mp3 ? 'audio/mpeg' : 'application/zip';
+  const overrides = mp3 ? videoMetadataPayload(item, metadata) : {};
+  const payload = mp3 ? Object.keys(overrides).length ? overrides : undefined : lyricScript ? { lyricScript } : undefined;
   const response = await checked(await request(`${trackPath(item)}/${mp3 ? 'mp3' : 'download'}`, { method: 'POST', signal,
-    ...(!mp3 && lyricScript ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ lyricScript }) } : {}) }));
+    ...(payload ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}) }));
   if (response.headers.get('content-type')?.split(';')[0] !== type) {
     throw new RequestFailure(mp3 ? '服务端未返回完整 MP3。' : '服务端未返回整曲下载包。');
   }
@@ -41,7 +49,7 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
   const file = await response.blob();
   signal.throwIfAborted();
   if (!file.size || file.size > maxSongBytes) throw new RequestFailure('下载文件为空或超过大小上限。');
-  const stem = songStem(item);
+  const stem = songStem(songWithManualMetadata(item, overrides));
   if (mp3) return { name: `${stem}.mp3`, file, audio: file };
 
   try {
@@ -79,7 +87,7 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
 }
 
 export async function prepareSongBatch(items: readonly SongSummary[], signal: AbortSignal, progress: (value: BatchProgress) => void,
-  request: FetchSong = fetch, budget = maxBatchBytes, lyricScript?: LyricScript): Promise<BatchResult> {
+  request: FetchSong = fetch, budget = maxBatchBytes, lyricScript?: LyricScript, metadata: ReadonlyMap<string, VideoMetadataOverride> = new Map()): Promise<BatchResult> {
   const tracks = [...new Map(items.filter(canDownload).map(track => [songKey(track), track])).values()];
   signal.throwIfAborted();
   const { default: JSZip } = await import('jszip');
@@ -91,9 +99,11 @@ export async function prepareSongBatch(items: readonly SongSummary[], signal: Ab
   let size = 0, error: Failure | undefined;
   for (const [index, item] of tracks.entries()) {
     signal.throwIfAborted();
-    progress({ current: index + 1, total: tracks.length, title: item.title });
+    const edits = videoMetadataPayload(item, metadata.get(songKey(item)));
+    const archiveItem = songWithManualMetadata(item, edits);
+    progress({ current: index + 1, total: tracks.length, title: archiveItem.title });
     try {
-      const song = await fetchSongFile(item, signal, request, lyricScript);
+      const song = await fetchSongFile(item, signal, request, lyricScript, edits);
       if (size + song.file.size > budget) {
         error = { message: '已达到单个批量 ZIP 的体积上限，剩余歌曲可另行下载。' };
         remaining.push(...tracks.slice(index));
@@ -102,8 +112,8 @@ export async function prepareSongBatch(items: readonly SongSummary[], signal: Ab
       const bytes = await song.audio.arrayBuffer();
       signal.throwIfAborted();
       const bundle = song.bundle;
-      const { title, album, artist, releaseId, duration } = bundle?.release ?? item;
-      const path = paths.add({ provider: item.provider, album, artist, releaseId }, bundle?.stem ?? songStem(item));
+      const { title, album, artist, releaseId, duration } = bundle?.release ?? archiveItem;
+      const path = paths.add({ provider: item.provider, album, artist, releaseId }, bundle?.stem ?? songStem(archiveItem));
       zip.file(path.audio, bytes);
       if (bundle) {
         zip.file(path.lyrics, bundle.lyrics);

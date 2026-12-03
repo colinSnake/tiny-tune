@@ -488,9 +488,7 @@ button.song-cue:hover:not(:disabled),.song-cue[aria-current=true] { background:#
 .wb-version { display:flex; align-items:center; gap:10px; font-size:12px; color:var(--muted); margin:10px 0; }
 .wb-version select { flex:1; min-width:0; width:100%; border:1px solid var(--line); border-radius:8px; padding:9px; background:#fffefa; color:var(--ink); font:inherit; }
 .wb-hint,.wb-alert { background:#f7f1e0; border:1px solid #ebdfc6; color:#65522e; font-size:12px; line-height:1.7; padding:10px 12px; border-radius:8px; margin:10px 0; overflow-wrap:anywhere; }
-.wb-alert { margin:10px 16px; }
 .wb-action-status { background:#EBE5F0; border:1px solid #D4CBDA; border-radius:12px; padding:14px 18px; line-height:1.7; font-size:13px; overflow-wrap:anywhere; }
-.wb-action-status.error { background:#fbefe4; border-color:#e8cdb2; color:#834326; }
 .wb-no-lyrics,.wb-detail-empty,.wb-empty { min-height:200px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; padding:25px; text-align:center; color:var(--muted); font-size:13px; line-height:1.8; }
 .wb-detail-empty { min-height:400px; }
 .wb-source { display:flex; flex-wrap:wrap; font-size:11px; color:var(--muted); margin-top:15px; }
@@ -514,7 +512,6 @@ button.song-cue:hover:not(:disabled),.song-cue[aria-current=true] { background:#
   .wb-track-heading h3 { font-size:24px; }
   .wb-primary-actions .button { flex:1 1 auto; }
 }
-.wb-detail > .wb-action-status { margin:14px 20px 0; }
 
 /* Titles use the local display face when installed; reading and controls stay in the UI face. */
 :is(h1,h2,h3,h4,h5,h6,.brand-wordmark,.brand-wordmark small,.section-label,.song-row strong,.track-button strong) { font-family:var(--display); }

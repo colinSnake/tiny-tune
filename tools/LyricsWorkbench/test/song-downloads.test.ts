@@ -166,3 +166,48 @@ test('single and batch ZIP refuse an LRC whose claimed kind hides invalid or mis
   assert.equal(result.archive, null);
   assert.deepEqual(result.remaining, [bundle]);
 });
+
+
+test('manual video artists reach single downloads and batch filenames without changing source summaries', async () => {
+  const uncredited = { ...song, title: 'Love Story' };
+  const request = async (_url: string, init: { body?: string; headers?: Record<string, string> }) => {
+    assert.deepEqual(JSON.parse(init.body ?? '{}'), { manualArtist: 'Taylor Swift' });
+    assert.equal(init.headers?.['Content-Type'], 'application/json');
+    return reply(mp3, 'audio/mpeg');
+  };
+  const single = await fetchSongFile(uncredited, signal, request, undefined, { manualArtist: 'Taylor Swift' });
+  assert.equal(single.name, 'Taylor Swift - Love Story.mp3');
+  const batch = await prepareSongBatch([uncredited], signal, () => {}, request, undefined, undefined,
+    new Map([[`bilibili-video:${uncredited.id}`, { manualArtist: 'Taylor Swift' }]]));
+  assert.ok(batch.archive);
+  const zip = await JSZip.loadAsync(await batch.archive.arrayBuffer());
+  const manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
+  assert.equal(manifest.tracks[0].artist, 'Taylor Swift');
+  assert.equal(manifest.tracks[0].audio.file, '未归档歌曲/Taylor Swift - Love Story.mp3');
+  assert.ok(zip.file(manifest.tracks[0].audio.file));
+  assert.equal(uncredited.artist, '');
+});
+
+
+test('each video title edit controls both the download name and its own batch entry', async () => {
+  const first = { ...song, artist: '', title: '原投稿一' };
+  const second = { ...first, id: 'BV1FPjy6TEiE-2', title: '原投稿二' };
+  const edits = new Map([[`bilibili-video:${first.id}`, { manualArtist: '林俊杰', manualTitle: '进阶' }],
+    [`bilibili-video:${second.id}`, { manualArtist: '林俊杰', manualTitle: '可惜没如果' }]]);
+  const payloads: unknown[] = [];
+  const request: Parameters<typeof fetchSongFile>[2] = async (_url, init) => {
+    payloads.push(JSON.parse(init.body ?? '{}'));
+    return reply(mp3, 'audio/mpeg');
+  };
+  const single = await fetchSongFile(first, signal, request, undefined, edits.get(`bilibili-video:${first.id}`));
+  assert.equal(single.name, '林俊杰 - 进阶.mp3');
+  const batch = await prepareSongBatch([first, second], signal, () => {}, request, undefined, undefined, edits);
+  assert.deepEqual(payloads, [edits.get(`bilibili-video:${first.id}`), ...edits.values()]);
+  assert.ok(batch.archive);
+  const zip = await JSZip.loadAsync(await batch.archive.arrayBuffer());
+  const { tracks } = JSON.parse(await zip.file('manifest.json')!.async('string'));
+  assert.deepEqual(tracks.map((track: { title: string }) => track.title), ['进阶', '可惜没如果']);
+  assert.ok(zip.file('未归档歌曲/林俊杰 - 进阶.mp3'));
+  assert.ok(zip.file('未归档歌曲/林俊杰 - 可惜没如果.mp3'));
+  assert.deepEqual(batch.completed.map(({ item }) => [item.id, item.title]), [[first.id, first.title], [second.id, second.title]]);
+});

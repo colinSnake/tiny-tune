@@ -4,22 +4,62 @@ import type { LyricScript } from '../src/lyric-script';
 import { chooseLyrics, planLocalWrite, type LyricApproval, type WorkspaceRow } from '../src/workbench';
 import type { CollectionItem } from '../src/types';
 import type { LocalLyricChoice, LocalSaveResult, LocalTrack } from '../src/local-library-types';
+import type { VideoMetadataOverride } from '../src/video-lyrics';
+import type { SongSummary } from '../src/song-types';
 import type { SongLocalSaveResult } from '../src/song-local-save';
 import { canDownload, fetchSongFile, glyphNotice, prepareSongBatch, songKey, trackPath } from './song-downloads';
 import { failure } from './song-requests';
-import { fetchDetail, jsonRequest, type WorkbenchDetail, type WorkbenchState } from './workbench-state';
-import { uncreditedVideoSavePayload } from './workbench-save-confirmation';
+import { detailCacheKey, fetchDetail, jsonRequest, type WorkbenchDetail, type WorkbenchState } from './workbench-state';
+import { uncreditedVideoSavePayload, videoArtistRequests } from './workbench-save-confirmation';
 import { download } from './ui';
 import type { SavedFileLocation } from './workbench-save-locations';
+import { useToast, type ToastMessage } from './toast';
+
+type PendingArtistAction = { rows: WorkspaceRow[]; mode: 'save' | 'export'; query: string; tracks: SongSummary[]; explicit?: { key: string; approval: LyricApproval } };
 
 const saveReason: Record<LocalSaveResult['status'], string> = { saved: '已保存', exists: '已有歌词', changed: '音频或歌词文件已变化，请重新搜索',
   review: '歌词候选过期或未通过核对，请重新查词', ambiguous: '存在同名音频，未写入', unsynced: '没有可用时码，未保存歌词',
   'different-lyrics': '时码版本的文字与本地歌词不同，已保留原文件', error: '写入失败' };
 export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<string, number>, lyricScript: LyricScript) {
-  const [job, setJob] = useState<{ busy: boolean; mode?: 'save' | 'export'; message: string; error?: boolean; files?: SavedFileLocation[] }>();
+  const notify = useToast();
+  const [job, setJob] = useState<{ busy: true; mode: 'save' | 'export'; message: string } | { busy: false; files?: SavedFileLocation[] }>();
+  function finish(message: ToastMessage, files?: SavedFileLocation[]) {
+    setJob({ busy: false, files });
+    notify(message);
+  }
   const [audioFiles, setAudioFiles] = useState<ReadonlyMap<string, Blob>>(new Map());
   const [downloadedKeys, setDownloadedKeys] = useState<ReadonlySet<string>>(new Set());
   const task = useRef<AbortController | undefined>(undefined);
+  const [artistRequest, setArtistRequest] = useState<PendingArtistAction>();
+  const pendingArtist = useRef<PendingArtistAction | undefined>(undefined);
+  function selectedSong(row: Extract<WorkspaceRow, { kind: 'song' }>): SongSummary {
+    return state.versions.get(row.key) ?? (state.detail?.key === row.key ? state.detail.song : undefined) ?? row.track;
+  }
+  function run(rows: WorkspaceRow[], mode: 'save' | 'export', explicit?: { key: string; approval: LyricApproval }) {
+    if (!rows.length || task.current || pendingArtist.current) return;
+    const tracks = rows.slice(0, 50).flatMap(row => row.kind === 'song' && canDownload(row.track) ? [selectedSong(row)] : []);
+    const review = videoArtistRequests(tracks, state.submitted);
+    if (review.length) {
+      const request = { rows: rows.slice(), mode, query: state.submitted, tracks: review, explicit };
+      pendingArtist.current = request; setArtistRequest(request);
+      // No network task has started. Keeping the opener enabled also lets the modal restore keyboard focus.
+      setJob(undefined);
+      return;
+    }
+    return perform(rows, mode, explicit);
+  }
+  function confirmArtists(metadata: ReadonlyMap<string, VideoMetadataOverride>) {
+    const request = pendingArtist.current;
+    if (!request) return;
+    pendingArtist.current = undefined; setArtistRequest(undefined);
+    void perform(request.rows, request.mode, request.explicit, metadata);
+  }
+  function cancelArtists() {
+    const request = pendingArtist.current;
+    if (!request) return;
+    pendingArtist.current = undefined; setArtistRequest(undefined);
+    finish({ kind: 'info', message: `已取消${request.mode === 'save' ? '保存' : '下载'}。` });
+  }
   useEffect(() => () => task.current?.abort(), []);
   function remember(entries: readonly { item: { provider: string; id: string }; audio: Blob }[]) {
     setDownloadedKeys(before => new Set([...before, ...entries.map(entry => `${entry.item.provider}:${entry.item.id}`)]));
@@ -34,45 +74,47 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
   async function resolve(row: WorkspaceRow, signal: AbortSignal): Promise<WorkbenchDetail> {
     if (state.detail?.key === row.key && !['running', 'pending', 'error'].includes(state.detail.result.status)) return state.detail;
     const version = state.versions.get(row.key);
-    const cacheKey = version ? `${row.key}/${songKey(version)}` : row.key;
+    const cacheKey = detailCacheKey(row, version, state.lyricSource);
     const cached = state.cache.current.get(cacheKey);
     if (cached && cached.result.status !== 'error') return cached;
-    const data = await fetchDetail(row, signal, version, undefined, false, state.submitted);
+    const data = await fetchDetail(row, signal, version, undefined, false, state.submitted, state.lyricSource);
     signal.throwIfAborted();
     if (data.result.status !== 'error') state.cache.current.set(cacheKey, data);
     return data;
   }
-  async function run(rows: WorkspaceRow[], mode: 'save' | 'export', explicit?: { key: string; approval: LyricApproval }) {
+  async function perform(rows: WorkspaceRow[], mode: 'save' | 'export', explicit?: { key: string; approval: LyricApproval }, metadata: ReadonlyMap<string, VideoMetadataOverride> = new Map()) {
     if (!rows.length || task.current) return;
     const controller = new AbortController(); task.current = controller;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
     const targets = rows.slice(0, 50);
     let done = 0, pairedLyrics = 0, addedLyrics = 0, standaloneLyrics = 0, existingSongs = 0, existingLyrics = 0;
     const skipped: string[] = [], lyricWarnings: string[] = [];
-    let plainLyrics = 0, existingPlainLyrics = 0;
+    let plainLyrics = 0, existingPlainLyrics = 0, audioOnly = 0, missingLyrics = 0;
     const files: SavedFileLocation[] = [];
     const warnProtectedLyrics = (title: string) => lyricWarnings.push(`${title}：已有歌词未通过校验，原文件已保留`);
-    function recordSave(row: WorkspaceRow, result: SongLocalSaveResult) {
+    function recordSave(row: WorkspaceRow, result: SongLocalSaveResult, title = row.track.title) {
       switch (result.status) {
         case 'saved': done++; if (result.lyrics && !result.lyricsKind) pairedLyrics++; break;
         case 'lyrics-added': addedLyrics++; break;
         case 'lyrics-saved': standaloneLyrics++; break;
         case 'exists': if (result.audio) existingSongs++; else existingLyrics++; break;
-        case 'conflict': skipped.push(`${row.track.title}：存在重复来源或同名文件冲突，未改动`); break;
+        case 'conflict': skipped.push(`${title}：存在重复来源或同名文件冲突，未改动`); break;
       }
       if (result.lyricsKind === 'plain' && result.lyrics) {
         if (result.status === 'exists') existingPlainLyrics++;
         else plainLyrics++;
-      } else if (result.lyricsKind === 'protected') warnProtectedLyrics(row.track.title);
-      if (result.residualGlyphs?.length) lyricWarnings.push(`${row.track.title}：字形待核对（${result.residualGlyphs.slice(0, 8).join('、')}）`);
-      if (result.coverIssue) lyricWarnings.push(`${row.track.title}：歌曲已保存，投稿封面${result.coverIssue === 'missing' ? '缺失' : '暂时下载失败'}`);
-      if (result.lyricsIssue) {
+      } else if (result.lyricsKind === 'protected') warnProtectedLyrics(title);
+      if (result.residualGlyphs?.length) lyricWarnings.push(`${title}：字形待核对（${result.residualGlyphs.slice(0, 8).join('、')}）`);
+      if (result.coverIssue === 'unavailable') lyricWarnings.push(`${title}：投稿封面暂时下载失败`);
+      if (result.status === 'saved' && result.audio && !result.lyrics) audioOnly++;
+      if (result.lyricsIssue === 'missing') missingLyrics++;
+      else if (result.lyricsIssue) {
         const reason = result.lyricsIssue === 'review' ? '有多个歌词版本，请选择版本后重试' : result.lyricsIssue === 'unsynced' ? '未核对到这版音频的同步时码'
-          : result.lyricsIssue === 'unavailable' ? '歌词来源暂不可用，可稍后重试' : '未找到匹配的歌词';
-        lyricWarnings.push(`${row.track.title}：音频已在曲库，歌词未保存（${reason}）`);
+          : '歌词来源暂不可用，可稍后重试';
+        lyricWarnings.push(`${title}：音频已在曲库，歌词未保存（${reason}）`);
       }
       if (result.status !== 'conflict') {
-        if (result.audio || result.lyrics) files.push({ title: row.track.title, audio: result.audio, lyrics: result.lyrics });
+        if (result.audio || result.lyrics) files.push({ title, audio: result.audio, lyrics: result.lyrics });
         if (result.audio) setDownloadedKeys(before => new Set(before).add(row.key));
       }
     }
@@ -80,14 +122,15 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
     const locals = new Map<string, LocalTrack>();
     const localChoices: LocalLyricChoice[] = [];
     const songs = targets.flatMap(row => row.kind === 'song' && canDownload(row.track) ? [
-      state.detail?.key === row.key && state.detail.song ? state.detail.song : row.track,
+      selectedSong(row),
     ] : []);
     setJob({ busy: true, mode, message: mode === 'save' ? '正在保存到本地曲库…' : '正在准备导出…' });
     try {
       if (mode === 'export' && targets.length === 1 && songs.length === 1) {
-        const file = await fetchSongFile(songs[0], signal, undefined, lyricScript);
-        signal.throwIfAborted(); remember([{ item: songs[0], audio: file.audio }]); download(file.name, file.file);
-        setJob({ busy: false, message: `已发起「${songs[0].title}」的${songs[0].availability === 'audio-only' ? ' MP3 下载；未附加其他版本歌词。' : file.bundle?.lyricInfo.kind === 'plain' ? '音频与纯文本歌词下载（无时码）。' : '音频与配套歌词下载。'}${glyphNotice(file.bundle?.lyricInfo.residualGlyphs)}` }); return;
+        const song = songs[0], edits = metadata.get(songKey(song));
+        const file = await fetchSongFile(song, signal, undefined, lyricScript, edits);
+        signal.throwIfAborted(); download(file.name, file.file); remember([{ item: song, audio: file.audio }]);
+        finish({ kind: glyphNotice(file.bundle?.lyricInfo.residualGlyphs) ? 'warning' : 'success', message: `已发起「${edits?.manualTitle ?? song.title}」的${!file.bundle ? ' MP3 下载。' : file.bundle.lyricInfo.kind === 'plain' ? '音频与纯文本歌词下载（无时码）。' : '音频与配套歌词下载。'}${glyphNotice(file.bundle?.lyricInfo.residualGlyphs)}` }); return;
       }
       for (const [index, row] of targets.entries()) {
         signal.throwIfAborted();
@@ -95,12 +138,14 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
         if (row.kind === 'song' && (canDownload(row.track) || mode === 'save' && row.track.provider === 'lrclib')) {
           if (mode === 'save') {
             try {
-              const track = state.versions.get(row.key) ?? (state.detail?.key === row.key ? state.detail.song : undefined) ?? row.track;
+              const track = selectedSong(row);
+              const edits = metadata.get(songKey(track));
               const result = await jsonRequest<SongLocalSaveResult>(`${trackPath(track)}/save`, signal,
-                { lyricScript, ...(track.provider === 'bilibili-video' && choices.has(row.key) ? { candidateId: choices.get(row.key) } : {}),
-                  ...uncreditedVideoSavePayload(row, state.submitted),
+                { lyricScript, ...(track.provider === 'bilibili-video' ? { lyricSource: state.lyricSource,
+                  ...(choices.has(row.key) ? { candidateId: choices.get(row.key) } : {}) } : {}),
+                  ...uncreditedVideoSavePayload({ ...row, track }, state.submitted, edits),
                   ...(track.provider === 'lrclib' && track.id !== row.track.id ? { alternate: true } : {}) });
-              recordSave(row, result);
+              recordSave(row, result, edits?.manualTitle ?? track.title);
             } catch (error) { signal.throwIfAborted(); skipped.push(`${row.track.title}：${failure(error).message}`); }
           }
           continue;
@@ -128,6 +173,7 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
             continue;
           }
           if (mode === 'save' && row.kind === 'catalog') {
+            if (state.lyricSource === 'recording') { skipped.push(`${row.track.title}：请先选择 LRCLIB 查找歌词`); continue; }
             const candidateId = choices.get(row.key);
             if (detail.result.status === 'review' && candidateId === undefined) {
               skipped.push(`${row.track.title}：请先选择歌词版本，再保存`); continue;
@@ -173,9 +219,8 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
           done = 1;
         } else {
           const songBatch = songs.length ? await prepareSongBatch(songs, signal,
-            progress => setJob({ busy: true, mode, message: `下载 ${progress.current}/${progress.total} · ${progress.title ?? ''}` }), undefined, undefined, lyricScript) : undefined;
+            progress => setJob({ busy: true, mode, message: `下载 ${progress.current}/${progress.total} · ${progress.title ?? ''}` }), undefined, undefined, lyricScript, metadata) : undefined;
           if (songBatch) {
-            remember(songBatch.completed); done += songBatch.completed.length;
             if (songBatch.residualGlyphs.length) lyricWarnings.push(glyphNotice(songBatch.residualGlyphs));
             for (const track of songBatch.remaining) skipped.push(`${track.title}：${songBatch.error?.message ?? '未能下载'}`);
           }
@@ -191,25 +236,32 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
             if (data.files.length) zip.file('lyrics-manifest.json', JSON.stringify(data.manifest, null, 2));
             const archive = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
             signal.throwIfAborted(); download('听页-歌曲与歌词.zip', archive);
+            remember(songBatch.completed); done += songBatch.completed.length;
           } else if (data.files.length) {
             const archive = await createArchive(data); signal.throwIfAborted(); download('听页-歌词.zip', new Blob([archive]));
           }
           done += data.files.length;
         }
       }
-      const summary = mode === 'save' ? [done && `已保存 ${done} 首歌曲${pairedLyrics ? `（含 ${pairedLyrics} 份同步歌词）` : ''}`, addedLyrics && `已保存 ${addedLyrics} 首歌词`,
+      const attachment = [pairedLyrics && `${pairedLyrics} 份同步歌词`, audioOnly && `${audioOnly} 首仅音频`].filter(Boolean).join('，');
+      const summary = mode === 'save' ? [done && `已保存 ${done} 首歌曲${attachment ? `（${attachment}）` : ''}`, addedLyrics && `已保存 ${addedLyrics} 首歌词`,
         standaloneLyrics && `已保存 ${standaloneLyrics} 份独立歌词（无音频）`, existingSongs && `${existingSongs} 首已在曲库`, existingLyrics && `${existingLyrics} 份歌词已存在`].filter(Boolean) : [];
+      if (missingLyrics) lyricWarnings.unshift(state.lyricSource === 'recording'
+        ? `${missingLyrics} 首没有随曲歌词，可选择 LRCLIB 查找`
+        : `${missingLyrics} 首在 LRCLIB 未找到匹配歌词，音频不受影响`);
       if (plainLyrics) lyricWarnings.push(`${plainLyrics} 份歌词已保存为纯文本（无时码，不进行逐句同步）`);
       if (existingPlainLyrics) lyricWarnings.push(`${existingPlainLyrics} 份已有歌词是纯文本（无时码，可在本地曲库查找时码）`);
       const limit = rows.length > 50 ? '每次最多处理 50 首，请继续处理剩余歌曲。' : '';
       if (mode === 'save') {
         const notes = skipped.length ? `未处理 ${skipped.length} 首：${skipped.slice(0, 3).join('；')}${skipped.length > 3 ? '…' : '。'}` : '';
         const warnings = lyricWarnings.length ? `${lyricWarnings.slice(0, 3).join('；')}${lyricWarnings.length > 3 ? ` 等 ${lyricWarnings.length} 首。` : '。'}` : '';
-        setJob({ busy: false, error: !summary.length, files, message: `${summary.length ? `${summary.join(' · ')}。` : ''}${warnings}${notes}${limit}` });
-      } else setJob({ busy: false, error: done === 0, message: `导出 ${done} 首${skipped.length ? `，跳过 ${skipped.length} 首。${skipped.slice(0, 3).join('；')}` : '，下载已发起。'}${lyricWarnings.length ? ` ${lyricWarnings.slice(0, 3).join('；')}` : ''}${limit}` });
+        finish({ kind: !summary.length ? 'error' : skipped.length || lyricWarnings.length || limit ? 'warning' : 'success',
+          message: `${summary.length ? `${summary.join(' · ')}。` : ''}${warnings}${notes}${limit}` || '没有可保存的内容。' }, files);
+      } else finish({ kind: !done ? 'error' : skipped.length || lyricWarnings.length || limit ? 'warning' : 'success',
+        message: `导出 ${done} 首${skipped.length ? `，跳过 ${skipped.length} 首。${skipped.slice(0, 3).join('；')}` : done ? '，下载已发起。' : '，没有可下载的内容。'}${lyricWarnings.length ? ` ${lyricWarnings.slice(0, 3).join('；')}` : ''}${limit}` });
     } catch (error) {
-      if (!controller.signal.aborted) setJob({ busy: false, error: true, files, message: `${done + addedLyrics + standaloneLyrics ? `已写入 ${done + addedLyrics + standaloneLyrics} 项。` : ''}${signal.aborted ? '处理超时；请检查已保存文件后重试，已有文件不会覆盖。' : failure(error).message}` });
+      if (!controller.signal.aborted) finish({ kind: 'error', message: `${done + addedLyrics + standaloneLyrics ? `已写入 ${done + addedLyrics + standaloneLyrics} 项。` : ''}${signal.aborted ? '处理超时，请检查已保存文件后重试。' : failure(error).message}` }, files);
     } finally { if (task.current === controller) task.current = undefined; }
   }
-  return { job, audioFiles, downloadedKeys, run, clearJob: () => { if (!task.current) setJob(undefined); } };
+  return { job, audioFiles, downloadedKeys, run, artistRequest, confirmArtists, cancelArtists, clearJob: () => { if (!task.current) setJob(undefined); } };
 }

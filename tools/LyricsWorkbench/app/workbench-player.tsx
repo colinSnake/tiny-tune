@@ -6,16 +6,17 @@ import { defaultLyricScript, formatLyricText, type LyricScript } from '../src/ly
 import type { ItemState } from '../src/types';
 import type { WorkbenchDetail } from './workbench-state';
 import { Icon } from './ui';
+import { useToast } from './toast';
 import { plainLyricReading, workbenchSongLabel } from './workbench-reading';
 
-type PlayerProps = { detail: WorkbenchDetail; result: ItemState; lyricScript?: LyricScript; audioFile?: Blob; autoPlay?: boolean; playRequest?: number; onPlaybackChange?: (playing: boolean) => void; lyricStatus?: ReactNode; lyricOptions?: ReactNode; onRetry?: () => void; retryLabel?: string };
+type PlayerProps = { detail: WorkbenchDetail; result: ItemState; lyricScript?: LyricScript; audioFile?: Blob; autoPlay?: boolean; playRequest?: number; onPlaybackChange?: (playing: boolean) => void; lyricStatus?: ReactNode; lyricSourceControl?: ReactNode; lyricSource?: 'recording' | 'lrclib'; lyricOptions?: ReactNode; onRetry?: () => void; retryLabel?: string };
 function PlayerStandby({ message, onOpen }: { message: string; onOpen?: () => void }) {
   const content = <><span className="wb-stage-mark"><Icon name={onOpen ? 'play' : 'headphones'} size={25} /></span><span>{message}</span></>;
   return onOpen ? <button type="button" className="wb-stage-placeholder wb-stage-open" onClick={onOpen}>{content}</button>
     : <div className="wb-stage-placeholder" role="status">{content}</div>;
 }
 
-export function WorkbenchPlayerWaiting({ searching, submitted }: { searching: boolean; submitted: boolean }) {
+export function WorkbenchPlayerWaiting({ searching, submitted, lyricSourceControl }: { searching: boolean; submitted: boolean; lyricSourceControl?: ReactNode }) {
   return <div className="wb-playback-layout">
     <section className="wb-preview wb-watch" aria-labelledby="wb-watch-title">
       <div className="wb-watch-top"><span className="wb-watch-kicker">试听</span></div>
@@ -23,13 +24,14 @@ export function WorkbenchPlayerWaiting({ searching, submitted }: { searching: bo
       <div className="wb-media-stage"><PlayerStandby message={searching ? '正在准备试听…' : submitted ? '没有可预览的歌曲' : '选择左侧歌曲开始试听'} /></div>
     </section>
     <section className="wb-lyrics-card" aria-labelledby="wb-lyrics-title">
-      <div className="wb-lyrics-heading"><h3 id="wb-lyrics-title">歌词</h3></div>
+      <div className="wb-lyrics-heading"><h3 id="wb-lyrics-title">歌词</h3><div className="wb-lyrics-tools">{lyricSourceControl}</div></div>
       <div className="wb-no-lyrics">选中歌曲后将在这里显示歌词。</div>
     </section>
   </div>;
 }
 
-export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScript, audioFile, autoPlay, playRequest, onPlaybackChange, lyricStatus, lyricOptions, onRetry, retryLabel = '重新查词' }: PlayerProps) {
+export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScript, audioFile, autoPlay, playRequest, onPlaybackChange, lyricStatus, lyricSourceControl, lyricOptions, onRetry, retryLabel = '重新查词', lyricSource }: PlayerProps) {
+  const notify = useToast();
   const [blobUrl, setBlobUrl] = useState<string>();
   useEffect(() => {
     if (!audioFile) { setBlobUrl(undefined); return; }
@@ -41,8 +43,6 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
   const [follow, setFollow] = useState(true);
   const [timelineTailSpace, setTimelineTailSpace] = useState(0);
   const [videoOpen, setVideoOpen] = useState(false);
-  const [seekHint, setSeekHint] = useState('');
-  const [playbackHint, setPlaybackHint] = useState('');
   const text = lyricText(result);
   const parsed = useMemo(() => parseLrc(formatLyricText(text ?? '', lyricScript)), [text, lyricScript]);
   const duration = media.url === url ? media.duration : null;
@@ -61,9 +61,9 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
   const handledRequest = useRef<number | undefined>(undefined);
   const attemptedAutoPlay = useRef(false);
   const playbackCallback = useRef(onPlaybackChange); playbackCallback.current = onPlaybackChange;
-  useEffect(() => { setFollow(true); setSeekHint(''); }, [url, text]);
+  useEffect(() => { setFollow(true); }, [url, text]);
   useEffect(() => {
-    const element = audio.current; setPlaying(false); setPlaybackHint('');
+    const element = audio.current; setPlaying(false);
     return () => { element?.pause(); playbackCallback.current?.(false); };
   }, [url]);
   useEffect(() => {
@@ -90,13 +90,14 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
     setFollow(false);
   }
   async function startAudio(element: HTMLAudioElement) {
-    setPlaybackHint('');
     try { await element.play(); }
     catch (error) {
       if (audio.current !== element || (error instanceof DOMException && error.name === 'AbortError')) return;
       playback(false);
-      setPlaybackHint(error instanceof DOMException && error.name === 'NotAllowedError'
-        ? '浏览器未允许自动播放，请点击播放按钮。' : '音频尚未就绪，请点击播放按钮重试。');
+      if (element.error) return; // The media error event reports the same failure.
+      if (error instanceof DOMException && error.name === 'NotAllowedError') {
+        notify({ kind: 'info', message: '浏览器未允许自动播放，请点击播放按钮。' });
+      } else notify({ kind: 'warning', message: '音频尚未就绪，请点击播放按钮重试。' });
     }
   }
   function toggleAudio() {
@@ -119,7 +120,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
   function update(element: HTMLAudioElement) {
     setMedia({ url, clock: element.currentTime, duration: Number.isFinite(element.duration) ? element.duration : null, failed: false });
   }
-  function resumeFollowing() { setFollow(true); setSeekHint(''); }
+  function resumeFollowing() { setFollow(true); }
   function playback(value: boolean) { setPlaying(value); playbackCallback.current?.(value); }
   return <div className="wb-playback-layout">
     <section className="wb-preview wb-watch" aria-labelledby="wb-watch-title">
@@ -138,7 +139,10 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
               onLoadedMetadata={e => update(e.currentTarget)} onDurationChange={e => update(e.currentTarget)} onTimeUpdate={e => update(e.currentTarget)}
               onSeeking={e => { update(e.currentTarget); resumeFollowing(); }} onSeeked={e => update(e.currentTarget)}
               onPlay={resumeFollowing} onPlaying={() => { setVideoOpen(false); playback(true); }} onPause={() => playback(false)} onEnded={() => playback(false)}
-              onError={() => { playback(false); setMedia({ url, clock: 0, duration: null, failed: true }); }} />
+              onError={() => {
+                playback(false); setMedia({ url, clock: 0, duration: null, failed: true });
+                notify({ kind: 'error', message: '无法播放音频，请重新选择歌曲或检查来源是否可用。' });
+              }} />
             <button className="wb-player-toggle" type="button" aria-label={playing ? '暂停音频' : '播放音频'} onClick={() => void toggleAudio()}><Icon name={playing ? 'pause' : 'play'} size={16} /></button>
             <div className="wb-player-progress"><div className="wb-player-caption"><span>{detail.local ? '本地原音频' : '在线音频'}</span><time>{formatTime(clock)} / {formatTime(duration)}</time></div>
               <input aria-label="播放进度" type="range" min={0} max={duration || 1} step={0.1} value={Math.min(clock, duration || 1)} disabled={!duration || media.failed}
@@ -147,13 +151,12 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
         </> : video && videoOpen ? <iframe id="wb-source-video" className="song-video wb-source-video" src={video} title={`${label.title} · 来源播放器`} allow="autoplay; fullscreen" allowFullScreen />
           : <PlayerStandby message={video ? '在此播放 B 站视频' : song?.availability === 'lyrics-only' ? '此结果仅提供歌词' : !song && !detail.key.startsWith('catalog:') && detail.result.status === 'running' ? '正在获取试听源…' : '暂无可用音源'} onOpen={video ? () => setVideoOpen(true) : undefined} />}
       </div>
-      {url && media.url === url && media.failed && <p className="wb-lyric-note wb-preview-error" role="alert">无法播放音频，请重新选择歌曲或检查来源是否可用。</p>}
       {video && song && <div className="wb-source-caption"><span className="wb-cover" aria-hidden="true"><Icon name="record" size={16} /></span><div><strong title={song.title}>{song.title}</strong><small>{song.album || 'B 站投稿'}</small></div></div>}
-      {(playbackHint || seekHint) && <p role="status" className="wb-lyric-note">{playbackHint || seekHint}</p>}
     </section>
     <section className="wb-lyrics-card" aria-labelledby="wb-lyrics-title">
       <div className="wb-lyrics-heading"><h3 id="wb-lyrics-title">歌词</h3>{lyricStatus}
         <div className="wb-lyrics-tools">
+          {lyricSourceControl}
           {!follow && canSync && <button className="text-button" type="button" onClick={() => setFollow(true)}>回到当前句</button>}
           {onRetry && <button className="text-button" type="button" onClick={onRetry}>{retryLabel}</button>}
         </div>
@@ -172,7 +175,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
           const element = audio.current, time = cue.ms / 1000;
           if (!element || !canSync) return;
           if (!Array.from({ length: element.seekable.length }, (_, i) => i).some(i => time >= element.seekable.start(i) && time <= element.seekable.end(i))) {
-            setSeekHint('该段还未缓冲，请稍后再试。'); return;
+            notify({ kind: 'info', message: '该段还未缓冲，请稍后再试。' }); return;
           }
           element.currentTime = time; resumeFollowing();
         }}><span className="wb-lyric-text">{cue.lines.join('\n')}</span></button>)}
@@ -181,7 +184,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
       <div className="wb-lyric-reading wb-lyric-text wb-stanzas">{plain.stanzas.map((verse, i) => <p key={i}>{verse.map((line, j) => <Fragment key={j}>{j > 0 && <br />}{line}</Fragment>)}</p>)}</div>
     </div>
       : <div className="wb-no-lyrics" role="status">{result.status === 'running' ? <><span className="search-spinner" />正在查找歌词…</>
-        : result.status === 'error' ? result.message : result.status === 'instrumental' ? '纯音乐，没有歌词。' : result.status === 'review' ? '请选择要预览的歌词版本。' : detail.lyricLookupHint && video ? `按“${detail.lyricLookupHint}”查找后仍未匹配到歌词；投稿未提供明确歌手署名。` : video && !(song?.lyricIdentity?.artist || detail.track.artist) ? '来源未提供明确歌手，暂无法匹配歌词。' : '暂未匹配到歌词。'}</div>}
+        : result.status === 'error' ? '暂无歌词内容。' : result.status === 'instrumental' ? '纯音乐，没有歌词。' : result.status === 'review' ? '请选择要预览的歌词版本。' : detail.lyricLookupHint && video ? `按“${detail.lyricLookupHint}”查找后仍未匹配到歌词；投稿未提供明确歌手署名。` : lyricSource === 'recording' ? '这首歌没有随附歌词。可切换至 LRCLIB 查找。' : video && !(song?.lyricIdentity?.artist || detail.track.artist) ? '来源未提供明确歌手，暂无法匹配歌词。' : '暂未匹配到歌词。'}</div>}
     </section>
   </div>;
 }
