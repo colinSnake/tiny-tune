@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
+import { relative, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -496,6 +496,12 @@ export async function createServer(options: ServerOptions = {}) {
       root: options.staticRoot,
       prefix: '/',
       index: ['index.html'],
+      preCompressed: true,
+      setHeaders(reply, path) {
+        const asset = relative(options.staticRoot!, path).replaceAll('\\', '/');
+        const fingerprinted = /^assets\/[^/]+-[\w-]{8,}\.[^/]+$/.test(asset);
+        reply.header('Cache-Control', fingerprinted ? 'public, max-age=31536000, immutable' : 'no-cache');
+      },
     });
   }
 

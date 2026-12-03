@@ -25,6 +25,16 @@ pnpm start
 
 构建生成 `dist/public/`（静态页面和资源）与 `dist/server/index.js`（服务端入口）。生产模式由 Fastify 提供静态资源和 API，不启动 Vite，默认访问 `http://127.0.0.1:9120`。开发和生产都可以用 `PORT` 环境变量更换端口，例如 `PORT=8080 pnpm dev`。
 
+### 热更新与加载优化
+
+- `pnpm dev` 清理本项目的 `.build-output/vite-dev/` 缓存后启动开发服务。`@vitejs/plugin-react` 提供 React Fast Refresh，组件和 CSS 保存后即生效，符合 Fast Refresh 边界的组件会保留状态。Node `--watch` 在服务端模块或 `vite.config.ts` 变动时重启服务。
+- 开发时预构建 React、React DOM、Lucide 图标和 OpenCC 转换器，减少模块请求。生产构建将 React 和歌词转换器拆为独立缓存块，打开 ZIP 导出时才加载 JSZip。
+- `vite-plugin-compression2` 在构建时为超过 1 KB 的可压缩资源生成 Brotli 和 Gzip 副本。Fastify 根据 `Accept-Encoding` 返回对应压缩文件或原文件。内容指纹资源缓存一年，HTML 与其他非指纹资源每次重新验证。
+- `pnpm build:analyze` 执行完整构建，由 `rollup-plugin-visualizer` 生成本地报告 `.build-output/bundle-analysis.html`，包含依赖体积和 Gzip、Brotli 大小。
+
+`pnpm build` 会先清理 `dist/public/`、`dist/server/` 和 `.build-output/vite-build/`，再执行类型检查和打包。单独清理可用 `pnpm clean:build` 或 `pnpm clean:dev`。清理或重建前，请先停止占用对应目录的服务。构建时可能出现本机字体 `ruantang.ttf` 未解析的提示，该字体由服务端在运行时读取。
+
+
 ## 歌曲与歌词统一工作区
 
 - 页面固定在当前视口，桌面左右面板等高；仅歌曲列表显示 4px 宽／高的内部滚动条。窄屏上下排列，歌词与详情仍可内部滚动，但不显示滚动条。
