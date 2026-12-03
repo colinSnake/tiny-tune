@@ -40,7 +40,7 @@ class NowPlayingLayoutTests(unittest.TestCase):
         self.assertIn('alignment: horizontal ? .center : .top', body)
         self.assertIn('minHeight: max(0, viewport.size.height - 32)', body)
         self.assertIn('HStack(alignment: .center', body)
-        self.assertIn('ScrollView {', body)
+        self.assertIn('TuneScrollView {', body)
         self.assertNotIn('minHeight: horizontal ? viewport.size.height : nil', body)
 
     def test_phone_metadata_stays_next_to_record_with_flexible_space_below_lyrics(self):
@@ -80,8 +80,10 @@ class NowPlayingLayoutTests(unittest.TestCase):
         self.assertIn('timeLabel(position)', scrubber)
         self.assertRegex(scrubber, r'#else\s+\.frame\(height: 28\)')
         mac = self.source.split('private struct PlaybackDotSlider: NSViewRepresentable', 1)[1].split('#endif', 1)[0]
-        self.assertIn('override func drawKnob', mac)
-        self.assertIn('NSBezierPath(ovalIn:', mac)
+        self.assertIn('slider.cell = MacDotSliderCell()', mac)
+        cell = mac.split('private final class MacDotSliderCell', 1)[1]
+        self.assertIn('override func drawKnob', cell)
+        self.assertIn('NSBezierPath(ovalIn:', cell)
         self.assertIn('if changed { seek?(doubleValue) }', mac)
 
     def test_ios_progress_track_taps_commit_through_the_guarded_seek_path(self):

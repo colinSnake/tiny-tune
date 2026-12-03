@@ -11,7 +11,7 @@ struct PhonePopoverSurface<Content: View>: View {
     var body: some View {
         ViewThatFits(in: .vertical) {
             content().fixedSize(horizontal: false, vertical: true)
-            ScrollView { content() }
+            TuneScrollView { content() }
         }
         .fixedSize(horizontal: true, vertical: false)
         .background(TuneTheme.raised)

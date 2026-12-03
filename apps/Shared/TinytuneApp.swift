@@ -458,7 +458,7 @@ private struct MacLibrarySidebar: View {
     @State private var hoveredItem: Item?
 
     var body: some View {
-        ScrollView {
+        TuneScrollView {
             VStack(alignment: .leading, spacing: 4) {
                 libraryHeader
                     .padding(.horizontal, 6)
@@ -594,3 +594,99 @@ private struct DestinationContent: View {
 
     private var itemUnavailable: some View { ContentUnavailableView("Not in the library", systemImage: "music.note") }
 }
+
+/// Preserve SwiftUI scrolling; on macOS only the native indicator's drawing changes.
+struct TuneScrollView<Content: View>: View {
+    private let axes: Axis.Set
+    private let content: Content
+
+    init(_ axes: Axis.Set = .vertical, @ViewBuilder content: () -> Content) {
+        self.axes = axes
+        self.content = content()
+    }
+
+    var body: some View {
+        ScrollView(axes) {
+            content
+                #if os(macOS)
+                .background { MacScrollIndicatorInstaller().allowsHitTesting(false).accessibilityHidden(true) }
+                #endif
+        }
+    }
+}
+
+#if os(macOS)
+private struct MacScrollIndicatorInstaller: NSViewRepresentable {
+    func makeNSView(context: Context) -> Marker { Marker() }
+    func updateNSView(_ view: Marker, context: Context) { view.scheduleInstallation() }
+
+    final class Marker: NSView {
+        private var scheduled = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            scheduleInstallation()
+        }
+
+        func scheduleInstallation() {
+            guard window != nil, !scheduled else { return }
+            scheduled = true
+            // SwiftUI installs or updates its AppKit scrollers during layout.
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.scheduled = false
+                guard let scrollView = self.enclosingScrollView else { return }
+                if let current = scrollView.verticalScroller, !(current is ThinScroller) {
+                    scrollView.verticalScroller = ThinScroller(replacing: current, vertical: true)
+                }
+                if let current = scrollView.horizontalScroller, !(current is ThinScroller) {
+                    scrollView.horizontalScroller = ThinScroller(replacing: current, vertical: false)
+                }
+            }
+        }
+    }
+
+    private final class ThinScroller: NSScroller {
+        private let vertical: Bool
+        private let thickness: CGFloat = 4
+
+        override class var isCompatibleWithOverlayScrollers: Bool { true }
+
+        init(replacing original: NSScroller, vertical: Bool) {
+            self.vertical = vertical
+            super.init(frame: original.frame)
+            scrollerStyle = original.scrollerStyle
+            knobStyle = original.knobStyle
+            controlSize = original.controlSize
+            isEnabled = original.isEnabled
+            isHidden = original.isHidden
+            doubleValue = original.doubleValue
+            knobProportion = original.knobProportion
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override func drawKnob() {
+            let color: NSColor = switch knobStyle {
+            case .light: .white
+            case .dark: .black
+            default: .labelColor
+            }
+            drawThinPart(rect(for: .knob), color: color.withAlphaComponent(0.55))
+        }
+
+        override func drawKnobSlot(in slotRect: NSRect, highlight: Bool) {
+            drawThinPart(slotRect, color: .labelColor.withAlphaComponent(highlight ? 0.20 : 0.12))
+        }
+
+        private func drawThinPart(_ rect: NSRect, color: NSColor) {
+            guard !rect.isEmpty else { return }
+            let thin = vertical
+                ? NSRect(x: rect.midX - thickness / 2, y: rect.minY, width: thickness, height: rect.height)
+                : NSRect(x: rect.minX, y: rect.midY - thickness / 2, width: rect.width, height: thickness)
+            color.setFill()
+            NSBezierPath(roundedRect: thin, xRadius: thickness / 2, yRadius: thickness / 2).fill()
+        }
+    }
+}
+#endif

@@ -42,7 +42,7 @@ struct ImportSheet: View {
     private func phoneBody(_ flow: ImportFlow) -> some View {
         let compactDetent = phoneImportDetent(flow)
         let needsLargeDetent = textSize.isAccessibilitySize || verticalSizeClass == .compact
-        return ScrollView {
+        return TuneScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title(flow))
@@ -151,7 +151,7 @@ struct ImportSheet: View {
             }
             .padding(20)
             Divider()
-            ScrollView {
+            TuneScrollView {
                 VStack(alignment: .leading, spacing: 14) { results(for: flow) }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(20)
@@ -398,7 +398,7 @@ struct RemovalConfirmation: View {
         #else
         ViewThatFits(in: .vertical) {
             content.fixedSize(horizontal: false, vertical: true)
-            ScrollView { content }
+            TuneScrollView { content }
         }
         .frame(width: 280)
         .defaultFocus($cancelFocused, true)
@@ -497,7 +497,7 @@ struct SourcesView: View {
         if app.snapshot.sources.isEmpty {
             EmptyLibrary(app: app, showSources: {})
         } else {
-            ScrollView {
+            TuneScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(app.snapshot.sources) { source in
                         sourceCard(source)

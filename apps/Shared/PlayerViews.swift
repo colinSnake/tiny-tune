@@ -177,7 +177,7 @@ private struct MacQueuePopover: View {
                 if player.upcoming.isEmpty {
                     emptyMessage("No upcoming songs")
                 } else {
-                    ScrollView {
+                    TuneScrollView {
                         LazyVStack(spacing: rowSpacing) {
                             ForEach(player.upcoming) { song in
                                 HStack(spacing: 6) {
@@ -285,18 +285,19 @@ private struct MacVolumeButton: View {
 private struct VerticalVolumeSlider: NSViewRepresentable {
     @Binding var value: Double
     let dismiss: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeNSView(context: Context) -> FocusedSlider {
         let slider = FocusedSlider()
+        slider.cell = MacDotSliderCell()
         slider.minValue = 0
         slider.maxValue = 1
         slider.target = context.coordinator
         slider.action = #selector(Coordinator.adjust(_:))
         slider.isVertical = true
         slider.isContinuous = true
-        slider.trackFillColor = NSColor(TuneTheme.accent)
         slider.setAccessibilityLabel(String(localized: "Volume", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
         return slider
     }
@@ -304,6 +305,7 @@ private struct VerticalVolumeSlider: NSViewRepresentable {
     func updateNSView(_ slider: FocusedSlider, context: Context) {
         context.coordinator.value = $value
         slider.dismiss = dismiss
+        (slider.cell as? MacDotSliderCell)?.applyAccent(for: colorScheme)
         if slider.doubleValue != value { slider.doubleValue = value }
     }
 
@@ -345,7 +347,7 @@ struct NowPlayingView: View {
     var body: some View {
         GeometryReader { viewport in
             let horizontal = usesWideLayout(at: viewport.size.width)
-            ScrollView {
+            TuneScrollView {
                 Group {
                     if horizontal {
                         HStack(alignment: .center, spacing: 34) {
@@ -699,7 +701,7 @@ private struct PlaybackDotSlider: NSViewRepresentable {
 
     func makeNSView(context: Context) -> DotSlider {
         let slider = DotSlider()
-        slider.cell = DotCell()
+        slider.cell = MacDotSliderCell()
         slider.isContinuous = true
         slider.target = slider
         slider.action = #selector(DotSlider.didAdjust)
@@ -716,10 +718,7 @@ private struct PlaybackDotSlider: NSViewRepresentable {
             slider.maxValue = duration
             slider.doubleValue = min(position, duration)
         }
-        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
-        appearance?.performAsCurrentDrawingAppearance {
-            (slider.cell as? DotCell)?.accent = NSColor(TuneTheme.accent).usingColorSpace(.deviceRGB) ?? .controlAccentColor
-        }
+        (slider.cell as? MacDotSliderCell)?.applyAccent(for: colorScheme)
     }
 
     final class DotSlider: NSSlider {
@@ -749,26 +748,50 @@ private struct PlaybackDotSlider: NSViewRepresentable {
         }
     }
 
-    final class DotCell: NSSliderCell {
-        var accent = NSColor.controlAccentColor
+}
 
-        override func drawBar(inside rect: NSRect, flipped: Bool) {
-            let bar = NSRect(x: rect.minX, y: rect.midY - 1.5, width: rect.width, height: 3)
-            let track = NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5)
-            accent.withAlphaComponent(isEnabled ? 0.25 : 0.12).setFill()
-            track.fill()
-            let knob = min(max(knobRect(flipped: flipped).midX, bar.minX), bar.maxX)
-            let rtl = controlView?.userInterfaceLayoutDirection == .rightToLeft
-            let fill = NSRect(x: rtl ? knob : bar.minX, y: bar.minY,
-                              width: rtl ? bar.maxX - knob : knob - bar.minX, height: bar.height)
-            accent.withAlphaComponent(isEnabled ? 1 : 0.38).setFill()
-            NSBezierPath(roundedRect: fill, xRadius: 1.5, yRadius: 1.5).fill()
+/// Keep AppKit tracking and draw only the part of the track the knob center can reach.
+private final class MacDotSliderCell: NSSliderCell {
+    private var accent = NSColor.controlAccentColor
+
+    func applyAccent(for colorScheme: ColorScheme) {
+        let appearance = NSAppearance(named: colorScheme == .dark ? .darkAqua : .aqua)
+        appearance?.performAsCurrentDrawingAppearance {
+            let color = NSColor(TuneTheme.accent).usingColorSpace(.deviceRGB) ?? .controlAccentColor
+            guard color != accent else { return }
+            accent = color
+            controlView?.needsDisplay = true
+        }
+    }
+
+    override func drawBar(inside rect: NSRect, flipped: Bool) {
+        let vertical = isVertical
+        let inset = knobThickness / 2
+        let start = (vertical ? rect.minY : rect.minX) + inset
+        let end = (vertical ? rect.maxY : rect.maxX) - inset
+        guard end > start else { return }
+
+        let knob = knobRect(flipped: flipped)
+        let position = min(end, max(start, vertical ? knob.midY : knob.midX))
+        let minimumAtEnd = vertical ? flipped : controlView?.userInterfaceLayoutDirection == .rightToLeft
+        let minimum = minimumAtEnd ? end : start
+
+        func draw(_ lower: CGFloat, _ upper: CGFloat, alpha: CGFloat) {
+            guard upper > lower else { return }
+            let bar = vertical
+                ? NSRect(x: knob.midX - 1.5, y: lower, width: 3, height: upper - lower)
+                : NSRect(x: lower, y: knob.midY - 1.5, width: upper - lower, height: 3)
+            accent.withAlphaComponent(alpha).setFill()
+            NSBezierPath(roundedRect: bar, xRadius: 1.5, yRadius: 1.5).fill()
         }
 
-        override func drawKnob(_ knobRect: NSRect) {
-            accent.withAlphaComponent(isEnabled ? 1 : 0.38).setFill()
-            NSBezierPath(ovalIn: NSRect(x: knobRect.midX - 6, y: knobRect.midY - 6, width: 12, height: 12)).fill()
-        }
+        draw(start, end, alpha: isEnabled ? 0.25 : 0.12)
+        draw(min(minimum, position), max(minimum, position), alpha: isEnabled ? 1 : 0.38)
+    }
+
+    override func drawKnob(_ knobRect: NSRect) {
+        accent.withAlphaComponent(isEnabled ? 1 : 0.38).setFill()
+        NSBezierPath(ovalIn: NSRect(x: knobRect.midX - 6, y: knobRect.midY - 6, width: 12, height: 12)).fill()
     }
 }
 #endif
@@ -985,7 +1008,7 @@ private struct TrackLyricsPanel: View {
                     let document = lyrics.document
                     Group {
                         if document.cues.isEmpty {
-                            ScrollView {
+                            TuneScrollView {
                                 Text(document.plainText).textSelection(.enabled)
                                     .frame(maxWidth: .infinity, alignment: .leading).padding(16)
                             }
@@ -1176,7 +1199,7 @@ private struct TrackLyricsPanel: View {
         let index = cueIndex.flatMap { document.cues[$0].lines.isEmpty ? nil : $0 }
         let scrollTarget = cueIndex ?? -1
         return ScrollViewReader { proxy in
-            ScrollView {
+            TuneScrollView {
                 LazyVStack(alignment: .leading, spacing: 7) {
                     Color.clear.frame(height: 1).id(-1).accessibilityHidden(true)
                     ForEach(document.cues.indices, id: \.self) { i in
@@ -1246,7 +1269,7 @@ private struct LyricImportPreview: View {
             Text("Import Lyrics").font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(20)
             Divider()
-            ScrollView {
+            TuneScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Attach lyrics to this song").font(.headline)

@@ -167,7 +167,7 @@ struct EmptyLibrary: View {
 
     var body: some View {
         GeometryReader { viewport in
-            ScrollView {
+            TuneScrollView {
                 content.frame(minHeight: viewport.size.height)
             }
         }
@@ -244,7 +244,7 @@ private struct MacEmptyLibraryButton: ButtonStyle {
 struct CatalogScroll<Content: View>: View {
     @ViewBuilder var content: Content
     var body: some View {
-        ScrollView {
+        TuneScrollView {
             stack
                 .frame(maxWidth: 1056)
                 .padding(.horizontal, catalogMargin)
@@ -477,7 +477,7 @@ private struct TrackDisplayEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             #if os(iOS)
-            ScrollView { fields.frame(maxWidth: .infinity, alignment: .leading) }
+            TuneScrollView { fields.frame(maxWidth: .infinity, alignment: .leading) }
             #else
             fields
             #endif
