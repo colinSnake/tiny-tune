@@ -24,10 +24,15 @@ class NowPlayingLayoutTests(unittest.TestCase):
         self.assertEqual(self.source.count('MacQueueButton(player: player)'), 2)
 
     def test_controls_are_pinned_outside_scrolling_content_even_without_lyrics(self):
-        body = self.player.split('private var recordMaxWidth:', 1)[0]
-        inset = body.split('.safeAreaInset(edge: .bottom, spacing: 0)', 1)
-        self.assertEqual(len(inset), 2, 'Controls must be in a persistent bottom safe-area inset')
-        self.assertIn('playbackControls', inset[1].split('.background {', 1)[0])
+        layout = self.player.split('private var pageLayout:', 1)
+        self.assertEqual(len(layout), 2, 'Use separate layouts for the Mac control row and the iOS inset')
+        mac, phone = layout[1].split('private var scrollingContent:', 1)[0].split('#else', 1)
+        self.assertIn('#if os(macOS)', mac)
+        self.assertRegex(mac, r'VStack\(spacing: 0\)\s*\{\s*scrollingContent\s+controlBar\s+\.fixedSize\(horizontal: false, vertical: true\)')
+        self.assertNotIn('safeAreaInset', mac)
+        self.assertRegex(phone, r'scrollingContent\s+\.safeAreaInset\(edge: \.bottom, spacing: 0\) \{ controlBar \}')
+        control_bar = self.player.split('private var controlBar:', 1)[1].split('private var recordMaxWidth:', 1)[0]
+        self.assertIn('playbackControls', control_bar)
         controls = self.player.split('private var playbackControls:', 1)[1].split('private var songHeading:', 1)[0]
         self.assertIn('Scrubber(player: player', controls)
         self.assertIn('phoneTransport', controls)
@@ -43,9 +48,20 @@ class NowPlayingLayoutTests(unittest.TestCase):
         self.assertIn('TuneScrollView {', body)
         self.assertNotIn('minHeight: horizontal ? viewport.size.height : nil', body)
 
+    def test_mac_record_adjusts_to_the_clipped_scroll_viewport(self):
+        scroll = self.player.split('private var scrollingContent:', 1)[1].split('private var controlBar:', 1)[0]
+        self.assertIn('recordWidth(for: viewport.size.height, horizontal: horizontal)', scroll)
+        self.assertIn('record(width: width)', scroll)
+        self.assertIn('stackedContent(recordWidth: width)', scroll)
+        self.assertRegex(scroll, r'#if os\(macOS\)\s+\.clipped\(\)')
+        sizing = self.player.split('private func recordWidth(', 1)[1].split('private func usesWideLayout', 1)[0]
+        self.assertIn('#if os(macOS)', sizing)
+        self.assertIn('height', sizing)
+        self.assertRegex(sizing, r'#else\s+recordMaxWidth')
+
     def test_phone_metadata_stays_next_to_record_with_flexible_space_below_lyrics(self):
-        self.assertIn('private var stackedContent: some View', self.player)
-        content = self.player.split('private var stackedContent: some View', 1)[1].split('private var phoneTransportIconSize:', 1)[0]
+        self.assertIn('private func stackedContent(recordWidth: CGFloat) -> some View', self.player)
+        content = self.player.split('private func stackedContent(recordWidth: CGFloat) -> some View', 1)[1].split('private var phoneTransportIconSize:', 1)[0]
         self.assertIn('VStack(spacing: 12)', content)
         self.assertLess(content.index('record'), content.index('detail.frame('))
         self.assertLess(content.index('detail.frame('), content.index('Spacer(minLength: 24)'))

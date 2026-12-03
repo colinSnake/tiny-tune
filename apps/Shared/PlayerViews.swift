@@ -345,34 +345,7 @@ struct NowPlayingView: View {
     private let backdrop = Color(red: 0.09, green: 0.07, blue: 0.11)
 
     var body: some View {
-        GeometryReader { viewport in
-            let horizontal = usesWideLayout(at: viewport.size.width)
-            TuneScrollView {
-                Group {
-                    if horizontal {
-                        HStack(alignment: .center, spacing: 34) {
-                            record
-                            detail.frame(minWidth: 254, maxWidth: 370)
-                        }
-                    } else {
-                        stackedContent
-                    }
-                }
-                .frame(maxWidth: horizontal ? 828 : 426, minHeight: max(0, viewport.size.height - 32),
-                       alignment: horizontal ? .center : .top)
-                .padding(.horizontal, 22)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            playbackControls
-                .frame(maxWidth: 426)
-                .padding(.horizontal, 22)
-                .padding(.top, 12)
-                .padding(.bottom, 16)
-                .frame(maxWidth: .infinity)
-        }
+        pageLayout
         .background {
             RadialGradient(colors: [Color(red: 0.205, green: 0.154, blue: 0.245), backdrop],
                            center: .topLeading, startRadius: 10, endRadius: 560)
@@ -394,6 +367,57 @@ struct NowPlayingView: View {
         #endif
     }
 
+    private var pageLayout: some View {
+        #if os(macOS)
+        // A sibling row reserves height outside the scroll viewport; a safe-area inset
+        // can still let macOS draw the scrolling content underneath the controls.
+        VStack(spacing: 0) {
+            scrollingContent
+            controlBar
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        #else
+        scrollingContent
+            .safeAreaInset(edge: .bottom, spacing: 0) { controlBar }
+        #endif
+    }
+
+    private var scrollingContent: some View {
+        GeometryReader { viewport in
+            let horizontal = usesWideLayout(at: viewport.size.width)
+            let width = recordWidth(for: viewport.size.height, horizontal: horizontal)
+            TuneScrollView {
+                Group {
+                    if horizontal {
+                        HStack(alignment: .center, spacing: 34) {
+                            record(width: width)
+                            detail.frame(minWidth: 254, maxWidth: 370)
+                        }
+                    } else {
+                        stackedContent(recordWidth: width)
+                    }
+                }
+                .frame(maxWidth: horizontal ? 828 : 426, minHeight: max(0, viewport.size.height - 32),
+                       alignment: horizontal ? .center : .top)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 16)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        #if os(macOS)
+        .clipped()
+        #endif
+    }
+
+    private var controlBar: some View {
+        playbackControls
+            .frame(maxWidth: 426)
+            .padding(.horizontal, 22)
+            .padding(.top, 12)
+            .padding(.bottom, 16)
+            .frame(maxWidth: .infinity)
+    }
+
     private var recordMaxWidth: CGFloat {
         #if os(iOS)
         340
@@ -402,11 +426,22 @@ struct NowPlayingView: View {
         #endif
     }
 
-    private var record: some View {
+    private func record(width: CGFloat) -> some View {
         NowPlayingRecord(artwork: player.current?.artwork, playing: player.phase == .playing)
             .id(player.current?.id)
-            .frame(maxWidth: textSize.isAccessibilitySize ? 190 : recordMaxWidth)
+            .frame(maxWidth: textSize.isAccessibilitySize ? min(190, width) : width)
             .accessibilityIdentifier("now-playing-record")
+    }
+
+    private func recordWidth(for height: CGFloat, horizontal: Bool) -> CGFloat {
+        #if os(macOS)
+        // Reserve room for the heading and several lyric lines in the stacked layout.
+        // Below this budget the artwork stays legible and the body remains scrollable.
+        let available = height - (horizontal ? 32 : 200)
+        return min(recordMaxWidth, max(144, available))
+        #else
+        recordMaxWidth
+        #endif
     }
 
     private func usesWideLayout(at width: CGFloat) -> Bool {
@@ -467,9 +502,9 @@ struct NowPlayingView: View {
         }
     }
 
-    private var stackedContent: some View {
+    private func stackedContent(recordWidth: CGFloat) -> some View {
         VStack(spacing: 12) {
-            record
+            record(width: recordWidth)
             detail.frame(maxWidth: 366)
             Spacer(minLength: 24)
         }
