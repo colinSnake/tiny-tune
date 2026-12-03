@@ -37,7 +37,7 @@ class CatalogAlbumCardTests(unittest.TestCase):
     def test_album_detail_shows_actual_song_count_above_play_all_on_both_platforms(self):
         source = (ROOT / 'apps/Shared/CatalogViews.swift').read_text()
         album, header = source.split('struct AlbumDetail:', 1)[1].split('private struct GroupHeader:', 1)
-        summary_and_header = album.split('        CatalogScroll {', 1)[0]
+        summary_and_header = album.split('        CatalogScroll', 1)[0]
         self.assertNotIn('#if os(iOS)', summary_and_header)
         self.assertIn('countSummary: groupCount(1, album.tracks.count)', album)
         self.assertIn('detail: album.showsArtistSubtitle ? artist : nil', album)

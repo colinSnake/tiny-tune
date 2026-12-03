@@ -28,7 +28,7 @@ struct Catalog: View {
     @ScaledMetric(relativeTo: .caption) private var sortIconSize: CGFloat = 11
     #endif
 
-    private enum SongSort: CaseIterable {
+    private enum SongSort: String, CaseIterable {
         case title, artist, recent
 
         var label: LocalizedStringKey {
@@ -54,7 +54,7 @@ struct Catalog: View {
         } else if app.snapshot.tracks.isEmpty {
             EmptyLibrary(app: app, showSources: showSources)
         } else {
-            CatalogScroll {
+            CatalogScroll(currentTrackID: currentSongID, sortOrder: order.rawValue) {
                 if !app.unavailable.isEmpty { SourceBanner(showSources: showSources) }
                 HStack(alignment: .firstTextBaseline) {
                     #if os(iOS)
@@ -90,6 +90,11 @@ struct Catalog: View {
     }
 
     private var showsSongs: Bool { isVisibleRoot && facet == .songs }
+
+    private var currentSongID: UUID? {
+        guard showsSongs else { return nil }
+        return app.player.currentTrack(in: app.index.catalogTracks)
+    }
 
     private var count: Int {
         switch facet { case .artists: app.index.artists.count; case .albums: app.index.albums.count; case .songs: app.index.catalogTracks.count }
@@ -242,23 +247,47 @@ private struct MacEmptyLibraryButton: ButtonStyle {
 #endif
 
 struct CatalogScroll<Content: View>: View {
+    var currentTrackID: UUID? = nil
+    var sortOrder: String? = nil
     @ViewBuilder var content: Content
+
+    private struct FollowTarget: Equatable {
+        let trackID: UUID
+        let sortOrder: String?
+    }
+
     var body: some View {
-        TuneScrollView {
-            stack
-                .frame(maxWidth: 1056)
-                .padding(.horizontal, catalogMargin)
-                .padding(.vertical, 18)
-                .frame(maxWidth: .infinity)
+        let target = currentTrackID.map { FollowTarget(trackID: $0, sortOrder: sortOrder) }
+        ScrollViewReader { proxy in
+            TuneScrollView {
+                stack
+                    .frame(maxWidth: 1056)
+                    .padding(.horizontal, catalogMargin)
+                    .padding(.vertical, 18)
+                    .frame(maxWidth: .infinity)
+            }
+            .task(id: target) {
+                guard let target else { return }
+                // Allow the scroll view to register its targets on first appearance.
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                // With no anchor, SwiftUI moves only enough to reveal the row.
+                proxy.scrollTo(target.trackID)
+            }
         }
     }
 
     private var stack: some View {
-        #if os(iOS)
+        // Lay out the page sections together so the proxy can reach a track across
+        // albums or discs. SongRows still lazily creates the individual rows.
         VStack(alignment: .leading, spacing: 16) { content }
-        #else
-        LazyVStack(alignment: .leading, spacing: 16) { content }
-        #endif
+    }
+}
+
+private extension Player {
+    func currentTrack(in tracks: [Track]) -> UUID? {
+        guard let id = current?.id, tracks.contains(where: { $0.id == id }) else { return nil }
+        return id
     }
 }
 
@@ -368,14 +397,16 @@ struct SongRows: View {
     var allowsSongsHandoff = false
     #if os(macOS)
     @FocusState private var focused: UUID?
-    @State private var selected: UUID?
     #endif
 
     var body: some View {
         LazyVStack(spacing: 0) {
             ForEach(tracks) { track in
-                row(track)
-                if track.id != tracks.last?.id { Divider().padding(.leading, 64).padding(.trailing, 12) }
+                VStack(spacing: 0) {
+                    row(track)
+                    if track.id != tracks.last?.id { Divider().padding(.leading, 64).padding(.trailing, 12) }
+                }
+                .id(track.id)
             }
         }
         .padding(4)
@@ -410,38 +441,24 @@ struct SongRows: View {
 
     @ViewBuilder private func rowInteraction(_ content: TrackRowContent, track: Track, play: @escaping () -> Void) -> some View {
         let insetContent = content.padding(.horizontal, 8).contentShape(Rectangle())
+        let isCurrent = app.player.current?.id == track.id
         #if os(macOS)
-        let isSelected = selected == track.id
-        let isFocused = focused == track.id
         insetContent
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
-                if isSelected {
-                    shape.fill(isFocused ? TuneTheme.accent.opacity(0.18) : TuneTheme.subtle)
-                } else if isFocused {
-                    shape.fill(TuneTheme.primary.opacity(0.1))
-                }
-            }
-            .onTapGesture(count: 2) { select(track.id); play() }
-            .onTapGesture { select(track.id) }
+            .trackRowHighlight(isCurrent: isCurrent, isFocused: focused == track.id)
+            .onTapGesture(count: 2) { focused = track.id; play() }
+            .onTapGesture { focused = track.id }
             .focusable()
             .focusEffectDisabled()
             .focused($focused, equals: track.id)
-            .onKeyPress(.return) { select(track.id); play(); return .handled }
+            .onKeyPress(.return) { focused = track.id; play(); return .handled }
             .onKeyPress(.space) { if app.player.hasContext { app.player.toggle(); return .handled }; return .ignored }
-            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(.isButton)
             .accessibilityAction { play() }
         #else
         Button(action: play) { insetContent }.buttonStyle(.plain)
+            .trackRowHighlight(isCurrent: isCurrent)
         #endif
     }
-
-    #if os(macOS)
-    private func select(_ id: UUID) {
-        selected = id
-        focused = id
-    }
-    #endif
 
     private func state(for track: Track) -> (title: String, icon: TrackRowStatusIcon)? {
         if app.unavailable.contains(track.rootID) {
@@ -541,7 +558,7 @@ struct ArtistDetail: View {
     let showSources: () -> Void
     var body: some View {
         let songs = artist.tracks
-        CatalogScroll {
+        CatalogScroll(currentTrackID: app.player.currentTrack(in: songs)) {
             GroupHeader(artwork: artist.artwork, title: artist.name ?? String(localized: "Unknown artist", bundle: AppLanguage.bundle, locale: AppLanguage.locale),
                         detail: groupCount(artist.albums.count, songs.count), app: app, tracks: songs, allowsSongsHandoff: true)
             ForEach(artist.albums) { album in
@@ -564,7 +581,7 @@ struct AlbumDetail: View {
         let discs = Dictionary(grouping: album.tracks) { $0.metadata.disc ?? 1 }
         let artwork = album.artwork
         let artist = album.artist ?? String(localized: "Unknown artist", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
-        CatalogScroll {
+        CatalogScroll(currentTrackID: app.player.currentTrack(in: album.tracks)) {
             GroupHeader(artwork: artwork, title: album.title ?? String(localized: "Unknown album", bundle: AppLanguage.bundle, locale: AppLanguage.locale),
                         detail: album.showsArtistSubtitle ? artist : nil, app: app, tracks: album.tracks,
                         countSummary: groupCount(1, album.tracks.count), usesCompactPlayButton: true, allowsSongsHandoff: true)

@@ -443,3 +443,11 @@ git diff --check
 - iOS 两目标分别定向清理上轮输出后，运行 `xcodebuild -workspace tinytune.xcworkspace -scheme Tinytune-iOS -jobs 4 CODE_SIGNING_ALLOWED=NO`，分别使用 `-destination 'generic/platform=iOS' -derivedDataPath .build-output/iPhoneOS build` 与 `-destination 'generic/platform=iOS Simulator' -derivedDataPath .build-output/iOSSimulator build`，均 `BUILD SUCCEEDED`。用 `xcrun assetutil --info` 确认两个构建包都包含正常和 `UIAppearanceDark` 两个 1170 × 672 透明变体。
 - 用 macOS `ImageRenderer` 核对生产 SwiftUI 背景组件的浅色空库、深色浏览、短视口及辅助大字；像素检查确认辅助大字画面不含插画。证据位于 `~/.codex/visualizations/2026/11/25/tingye-ios-background-implementation/`，`earfold-component-review.png` 为底部区域对照。当前 `xcrun simctl list -j runtimes` 返回空列表；未运行 iOS 模拟器或真机，未做整页运行验收，未安装 App。
 - 日志与资产清单位于 `.build-output/tingye-iphone-earfold-*`。未执行 macOS App 或 Web 构建，本次未提交或推送。
+
+## 2026-11-28 · 当前歌曲与列表高亮同步
+
+- 修复 macOS `SongRows` 将最后点击的行保存在局部 `selected` 状态，导致顺序／随机切歌后高亮仍留在旧行的问题。播放高亮和辅助功能选中标记统一直接依据 `player.current?.id`，不再存储第二份播放选中状态；macOS 单击／键盘浏览的焦点仍有独立的弱提示，不抢走焦点、不触发播放。iOS 同样使用共享高亮，播放队列、播放模式和导航逻辑未改动。
+- 歌曲列表、歌手详情下各专辑分组、专辑详情下各碟分组及搜索歌曲结果共用此逻辑；当前歌曲不在当前列表或已清空时，不保留旧的播放高亮。暂停／单曲循环仍保留当前歌曲高亮。
+- 新增 `TrackRowHighlightTests` 4 项实际像素渲染测试，覆盖浅／深主题的高亮迁移、列表不包含当前歌曲、清空当前歌曲、键盘焦点与播放选择分离。新增测试首次因共享修饰器尚不存在而编译失败，补齐实现后通过。每轮 Swift 编译前定向清理 `.build-output/SwiftPackage`，随后执行 `swift test --package-path packages/TinytuneKit --scratch-path .build-output/SwiftPackage --jobs 4`：152 项，151 项通过，1 项真实音频目录环境检查按既有条件跳过，0 失败；包含既有顺序／随机／单曲循环、自动切歌和队列接续回归。
+- `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s scripts/tests`：56 项通过。三个原生目标分别定向清理固定目录的旧产物和编译缓存后，执行 `xcodebuild -workspace tinytune.xcworkspace -jobs 4 CODE_SIGNING_ALLOWED=NO build`，分别使用 `-scheme Tinytune-macOS -destination 'platform=macOS,arch=arm64' -derivedDataPath .build-output/macOS`、`-scheme Tinytune-iOS -destination 'generic/platform=iOS Simulator' -derivedDataPath .build-output/iOSSimulator`、`-scheme Tinytune-iOS -destination 'generic/platform=iOS' -derivedDataPath .build-output/iPhoneOS`：均 `BUILD SUCCEEDED`。
+- 构建仍报告未修改的 `PlayerViews.swift:329` actor 隔离警告，以及 AppIntents 元数据跳过提示。日志位于 `.build-output/catalog-selection-*.log`。本轮未运行真机／模拟器整页交互验收，未操作正式曲库，未执行 Web 测试，未提交或推送。

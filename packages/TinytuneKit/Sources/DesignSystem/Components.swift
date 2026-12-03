@@ -61,6 +61,19 @@ public enum TuneTheme {
 }
 
 public extension View {
+    /// Playback selection follows the current track; keyboard focus is only a browsing cue.
+    func trackRowHighlight(isCurrent: Bool, isFocused: Bool = false) -> some View {
+        background {
+            let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+            if isCurrent {
+                shape.fill(TuneTheme.accent.opacity(0.18))
+            } else if isFocused {
+                shape.fill(TuneTheme.primary.opacity(0.1))
+            }
+        }
+        .accessibilityAddTraits(isCurrent ? .isSelected : [])
+    }
+
     /// Inset browsing surface. Only the fill is translucent; the surface doesn't clip focus or menus.
     func tuneCard(cornerRadius: CGFloat = 16) -> some View {
         modifier(BrowsingCardBackground(cornerRadius: cornerRadius))
