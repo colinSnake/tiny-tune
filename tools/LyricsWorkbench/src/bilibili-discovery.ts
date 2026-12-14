@@ -4,7 +4,7 @@ import { SongError, songUserAgent, type SongCatalog, type SongRecord } from './s
 import { songMatchScore, type SongSummary } from './song-types';
 import { readBounded } from './response-body';
 import { bilibiliCoverUrl, tagSongMp3, type SongCover } from './song-metadata';
-import { videoPostLyricIdentity, videoSongIdentity } from './video-lyrics';
+import { videoSongIdentity, type VideoSearchEvidence } from './video-lyrics';
 
 const host = 'https://api.bilibili.com';
 const bv = /^BV[0-9A-Za-z]{10}$/;
@@ -114,15 +114,17 @@ export class BilibiliDiscovery implements SongCatalog {
     return (video.parts.length > 1 ? part.title : video.title) || part.title || video.title;
   }
 
-  private summary(video: Video, part: Part): SongSummary {
+  private summary(video: Video, part: Part, evidence?: VideoSearchEvidence): SongSummary {
     const multi = video.parts.length > 1;
     const album = [multi ? '合集' : '单曲投稿', multi ? `第 ${part.page} P` : '', video.uploader && `投稿：${video.uploader}`].filter(Boolean).join(' · ');
     const title = this.sourceTitle(video, part);
-    return { provider: 'bilibili-video', id: `${video.bvid}-${part.page}`, ...videoSongIdentity(title, multi ? video.title : undefined),
+    const identity = videoSongIdentity(title, multi ? video.title : undefined, evidence);
+    return { provider: 'bilibili-video', id: `${video.bvid}-${part.page}`, ...identity,
+      ...(title !== identity.title ? { videoSourceTitle: title } : {}),
       duration: part.duration, album, availability: this.audioBlock(video, part) ? 'stream-only' : 'audio-only' };
   }
 
-  async search(query: string, signal: AbortSignal) {
+  async search(query: string, signal: AbortSignal, searchEvidence?: Promise<VideoSearchEvidence>) {
     const data = await this.get('/x/web-interface/search/all/v2', { keyword: query, page: '1' }, signal);
     if (!Array.isArray(data.result)) throw new SongError('B 站没有返回有效的搜索列表。', 502);
     const group = data.result.map(object).find(item => item.result_type === 'video');
@@ -143,19 +145,22 @@ export class BilibiliDiscovery implements SongCatalog {
     // A failed or slow optional expansion must not discard independent hits from the search.
     const budget = AbortSignal.any([signal, AbortSignal.timeout(4500)]);
     await Promise.allSettled(expanded.map(async hit => views.set(hit.bvid, await this.view(hit.bvid, budget))));
+    const evidence = await searchEvidence;
     signal.throwIfAborted();
     const groups = ordered.map((hit): SongSummary[] => {
       const video = views.get(hit.bvid);
       if (video?.parts.length) {
         const parts = video.parts.filter(part => !unwanted.test(part.title));
-        const summaries = parts.map(part => this.summary(video, part));
+        const summaries = parts.map(part => this.summary(video, part, evidence));
         // Match all parts before taking the display limit: a requested song may be the 50th part.
         const matching = summaries.filter(part => songMatchScore(part, query) > 0);
         const selected = matching.length ? matching : summaries;
         return [...selected.filter(part => part.availability === 'audio-only'), ...selected.filter(part => part.availability !== 'audio-only')].slice(0, 8);
       }
       const album = [hit.collection ? '合集投稿' : hit.category, hit.uploader && `投稿：${hit.uploader}`].filter(Boolean).join(' · ');
-      return [{ provider: 'bilibili-video', id: `${hit.bvid}-1`, ...(hit.collection ? { title: hit.title, artist: '' } : videoSongIdentity(hit.title)), album,
+      const identity = hit.collection ? { title: hit.title, artist: '' } : videoSongIdentity(hit.title, undefined, evidence);
+      return [{ provider: 'bilibili-video', id: `${hit.bvid}-1`, ...identity, album,
+        ...(hit.title !== identity.title ? { videoSourceTitle: hit.title } : {}),
         duration: hit.duration, availability: 'review' }];
     }).filter(group => group.length > 0);
     // Keep each post represented; share the remaining slots between expanded collections.
@@ -178,28 +183,29 @@ export class BilibiliDiscovery implements SongCatalog {
     return { video, part };
   }
 
-  private record(video: Video, part: Part): SongRecord {
-    const summary = this.summary(video, part);
-    const hint = videoPostLyricIdentity(this.sourceTitle(video, part), summary.artist);
-    const lyricIdentity = hint && (hint.title !== summary.title || hint.artist !== summary.artist) ? hint : undefined;
-    const track = { ...summary, ...(lyricIdentity ? { lyricIdentity } : {}), sourceUrl: videoUrl(video.bvid, part.page), previewUrl: null,
+  private record(video: Video, part: Part, evidence?: VideoSearchEvidence): SongRecord {
+    const summary = this.summary(video, part, evidence);
+    const track = { ...summary, sourceUrl: videoUrl(video.bvid, part.page), previewUrl: null,
       licenseUrl: null, bilibiliVideoId: video.bvid, bilibiliPage: part.page, lyrics: null,
       downloadNote: this.audioBlock(video, part)?.message };
     return { track, downloadUrl: null };
   }
 
-  async detail(id: string, signal: AbortSignal) {
+  async detail(id: string, signal: AbortSignal, evidence?: VideoSearchEvidence) {
     const { video, part } = await this.selected(id, signal);
-    return this.record(video, part);
+    return this.record(video, part, evidence);
   }
 
-  async mp3Source(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string) {
+  async mp3Source(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string, evidence?: VideoSearchEvidence) {
     const { video, part } = await this.selected(id, signal);
     const blocked = this.audioBlock(video, part);
     if (blocked) throw blocked;
-    const { lyricIdentity, ...source } = this.record(video, part).track;
-    const originalTitle = lyricIdentity?.title ?? source.title;
-    const track = { ...source, ...lyricIdentity, title: manualTitle ?? originalTitle };
+    const source = this.record(video, part, evidence).track;
+    const originalTitle = source.title;
+    const track = { ...source, artist: source.artist || manualArtist || '', title: manualTitle ?? originalTitle };
+    if (!track.artist || (source.videoTitleUncertain && !manualTitle)) {
+      throw new SongError('请先确认这首歌的歌名和歌手。', 409);
+    }
     // Keep the raw post title only for recognizing existing legacy files.
     const downloadTitle = this.sourceTitle(video, part);
     const url = `https://www.bilibili.com/video/${video.bvid}/?p=${part.page}`;
@@ -219,12 +225,12 @@ export class BilibiliDiscovery implements SongCatalog {
     };
     return { track, downloadTitle, originalTitle, get coverIssue() { return coverIssue; }, audio: async () => {
       const [bytes, picture] = await Promise.all([this.media.audio(url, part.duration, this.approvals.get(id)?.hash, signal), cover()]);
-      return tagSongMp3(bytes, !track.artist.trim() && manualArtist ? { ...track, artist: manualArtist } : track, picture);
+      return tagSongMp3(bytes, track, picture);
     } };
   }
 
-  async mp3(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string) {
-    const { track, downloadTitle, audio } = await this.mp3Source(id, signal, manualArtist, manualTitle);
+  async mp3(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string, evidence?: VideoSearchEvidence) {
+    const { track, downloadTitle, audio } = await this.mp3Source(id, signal, manualArtist, manualTitle, evidence);
     return { track, downloadTitle, body: await audio() };
   }
 

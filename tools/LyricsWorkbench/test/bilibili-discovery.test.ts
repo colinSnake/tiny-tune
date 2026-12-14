@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
 import { BilibiliDiscovery } from '../src/bilibili-discovery';
 import type { BilibiliMedia } from '../src/bilibili-songs';
+import { MusicSources } from '../src/providers';
 import { createServer } from '../src/server';
 import { JamendoCatalog } from '../src/songs';
 import type { SongSummary } from '../src/song-types';
@@ -86,7 +87,7 @@ test('普通公开分集无需手动配置摘要就能单独返回 MP3，且不�
   const { app, mediaCalls } = await fixture(t);
   const search = await app.inject(searchPath);
   assert.equal(search.json().tracks.find((item: SongSummary) => item.id === `${collection}-2`).availability, 'audio-only');
-  const response = await app.inject({ method: 'POST', url: `${address}/mp3`, payload: { url: 'https://localhost/other' } });
+  const response = await app.inject({ method: 'POST', url: `${address}/mp3`, payload: { url: 'https://localhost/other', manualArtist: '李克勤' } });
   assert.equal(response.statusCode, 200, response.body.slice(0, 300));
   assert.equal(response.headers['content-type'], 'audio/mpeg');
   assert.match(String(response.headers['content-disposition']), /attachment;.*filename\*=UTF-8/);
@@ -113,7 +114,7 @@ test('付费、充电专属、非公开、明确不允许下载的投稿或超�
 
 test('可选摘要继续锁定具体 CID；缺下载工具时仍可搜索并返回明确错误', async t => {
   const pinned = await fixture(t, { allow: true });
-  assert.equal((await pinned.app.inject({ method: 'POST', url: `${address}/mp3` })).statusCode, 200);
+  assert.equal((await pinned.app.inject({ method: 'POST', url: `${address}/mp3`, payload: { manualArtist: '李克勤' } })).statusCode, 200);
   assert.deepEqual(pinned.mediaCalls, [[`https://www.bilibili.com/video/${collection}/?p=2`, 3, hash]]);
   const changed = await fixture(t, { allow: true, wrongCid: true });
   assert.equal((await changed.app.inject({ method: 'POST', url: `${address}/mp3` })).statusCode, 409);
@@ -222,12 +223,13 @@ test('直接按歌名搜索时，用投稿署名匹配纯文本，保留来源�
   t.after(() => app.close());
   const search = await app.inject(`/api/songs?source=bilibili-video&q=${encodeURIComponent('告白气球')}`);
   assert.equal(search.statusCode, 200, search.body);
-  assert.equal(search.json().tracks[0].title, raw);
+  assert.equal(search.json().tracks[0].title, '告白气球');
   const address = `/api/songs/bilibili-video/${video}-1`;
   const detail = (await app.inject(address)).json().track;
-  assert.equal(detail.title, raw);
+  assert.equal(detail.title, '告白气球');
+  assert.equal(detail.videoSourceTitle, raw);
   assert.equal(detail.lyrics, null);
-  assert.deepEqual(detail.lyricIdentity, { title: '告白气球', artist: '周杰伦' });
+  assert.equal(detail.artist, '周杰伦');
   const response = await app.inject({ method: 'POST', url: `${address}/lyrics`, payload: {} });
   assert.equal(response.statusCode, 200, response.body);
   const { result } = response.json();
@@ -236,4 +238,39 @@ test('直接按歌名搜索时，用投稿署名匹配纯文本，保留来源�
   assert.equal(result.candidate.synced, '');
   assert.equal(result.candidate.plain, '虚构验收词');
   assert.deepEqual(queries, ['告白气球 周杰伦']);
+});
+
+test('李荣浩分集从搜索结果进入右侧查词，用仅歌名查询找回英文署名的歌词', async t => {
+  const title = '【李荣浩50首歌曲合集】带滚动歌词（分P）';
+  const request: typeof fetch = async url => new URL(String(url)).pathname.endsWith('/all/v2')
+    ? Response.json({ code: 0, data: { result: [{ result_type: 'video', data: [{ bvid: collection, typename: '音乐综合', title, duration: '48:00' }] }] } })
+    : Response.json({ code: 0, data: { bvid: collection, title, state: 0, rights: { download: 1 }, pages: [
+      { page: 1, cid: 100, part: '年少有为', duration: 278 }, { page: 2, cid: 101, part: '李白', duration: 269 },
+    ] } });
+  const calls: Record<string, string>[] = [];
+  const candidate = { id: 41, trackName: '李白 - Li Bai', artistName: 'Ronghao Li', albumName: '模特', duration: 274,
+    instrumental: false, syncedLyrics: '[00:03]回归测试歌词' };
+  const musicSources = new MusicSources(async input => {
+    const url = new URL(String(input));
+    calls.push(Object.fromEntries(url.searchParams));
+    if (url.searchParams.get('q') === '李白 李荣浩') return Response.json([{ ...candidate, id: 42, artistName: '另一位歌手' }]);
+    return Response.json(url.searchParams.get('q') === '李白' ? [candidate,
+      { ...candidate, id: 43, trackName: '李白 - Live' }, { ...candidate, id: 44, artistName: '另一位歌手' }] : []);
+  }, 0);
+  const app = await createServer({ bilibiliVideos: new BilibiliDiscovery({ request, spacing: 0 }), musicSources });
+  t.after(() => app.close());
+
+  const search = await app.inject(`/api/songs?source=bilibili-video&q=${encodeURIComponent('李荣浩')}`);
+  assert.equal(search.statusCode, 200, search.body);
+  const row = search.json().tracks.find((track: SongSummary) => track.title === '李白');
+  assert.equal(row?.artist, '李荣浩');
+  const path = `/api/songs/bilibili-video/${row.id}`;
+  assert.equal((await app.inject(path)).json().track.artist, '李荣浩');
+  const lookup = await app.inject({ method: 'POST', url: `${path}/lyrics`, payload: {} });
+  assert.equal(lookup.statusCode, 200, lookup.body);
+  const { result } = lookup.json();
+  assert.equal(result.status, 'plain');
+  assert.equal(result.candidate.id, 41);
+  assert.equal(result.candidate.synced, '');
+  assert.deepEqual(calls.filter(call => call.q !== '李荣浩' && !call.query), [{ q: '李白 李荣浩' }, { track_name: '李白', artist_name: '李荣浩' }, { q: '李白' }]);
 });

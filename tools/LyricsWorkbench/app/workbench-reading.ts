@@ -1,18 +1,12 @@
 import { formatLyricText } from '../src/lyric-script';
 import { normalize } from '../src/match';
 import type { Track } from '../src/types';
-import { videoPostLyricIdentity } from '../src/video-lyrics';
 
 type SongName = Pick<Track, 'title' | 'artist'>;
 
-/** Presentation only: uploader decorations never change a song's identity or saved name. */
-export function workbenchSongLabel(track: SongName, video: boolean, hint?: SongName) {
-  if (!video) return { ...track, edition: '' };
-  const raw = track.title;
-  const identity = hint ?? videoPostLyricIdentity(raw, track.artist);
-  const quoted = [...raw.matchAll(/《([^《》]+)》/gu)];
-  const title = identity?.title || (quoted.length === 1 ? quoted[0][1] : raw);
-  const artist = identity?.artist || track.artist;
+export function workbenchSongLabel({ title, artist }: SongName, video: boolean, sourceTitle?: string) {
+  if (!video) return { title, artist, edition: '' };
+  const raw = sourceTitle ?? title;
   const quality = raw.match(/\b([248]k)\s*(?:(60)\s*(帧|fps))?/iu);
   const edition = /录音棚试听/u.test(raw) ? '录音棚试听版'
     : /循环单曲/u.test(raw) ? '循环单曲'

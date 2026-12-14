@@ -50,7 +50,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
   const song = detail.song;
   const video = song?.bilibiliVideoId && /^BV[0-9A-Za-z]{10}$/.test(song.bilibiliVideoId)
     ? `https://player.bilibili.com/player.html?bvid=${song.bilibiliVideoId}&page=${song.bilibiliPage ?? 1}&autoplay=1` : undefined;
-  const label = workbenchSongLabel(detail.track, detail.key.startsWith('bilibili-video:'), song?.lyricIdentity);
+  const label = workbenchSongLabel(detail.track, detail.key.startsWith('bilibili-video:'), song?.videoSourceTitle);
   const plain = useMemo(() => parsed.plain ? plainLyricReading(parsed.plain, label, 'candidate' in result ? result.candidate : undefined) : undefined,
     [parsed.plain, label.title, label.artist, result]);
   const canSync = !!url && !media.failed && parsed.cues.length > 0 && result.status === 'timed' && fullTrackSync(duration, result.candidate.duration,
@@ -151,7 +151,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
         </> : video && videoOpen ? <iframe id="wb-source-video" className="song-video wb-source-video" src={video} title={`${label.title} · 来源播放器`} allow="autoplay; fullscreen" allowFullScreen />
           : <PlayerStandby message={video ? '在此播放 B 站视频' : song?.availability === 'lyrics-only' ? '此结果仅提供歌词' : !song && !detail.key.startsWith('catalog:') && detail.result.status === 'running' ? '正在获取试听源…' : '暂无可用音源'} onOpen={video ? () => setVideoOpen(true) : undefined} />}
       </div>
-      {video && song && <div className="wb-source-caption"><span className="wb-cover" aria-hidden="true"><Icon name="record" size={16} /></span><div><strong title={song.title}>{song.title}</strong><small>{song.album || 'B 站投稿'}</small></div></div>}
+      {video && song && <div className="wb-source-caption"><span className="wb-cover" aria-hidden="true"><Icon name="record" size={16} /></span><div><strong title={song.videoSourceTitle ?? song.title}>{song.videoSourceTitle ?? song.title}</strong><small>{song.album || 'B 站投稿'}</small></div></div>}
     </section>
     <section className="wb-lyrics-card" aria-labelledby="wb-lyrics-title">
       <div className="wb-lyrics-heading"><h3 id="wb-lyrics-title">歌词</h3>{lyricStatus}
@@ -161,7 +161,6 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
           {onRetry && <button className="text-button" type="button" onClick={onRetry}>{retryLabel}</button>}
         </div>
       </div>
-      {detail.lyricLookupHint && <p className="wb-hint" role="status">歌词按“{detail.lyricLookupHint}”查找；这是搜索线索，不是投稿署名。保存时自动使用该歌手目录，不改写投稿署名。</p>}
       {lyricOptions}
       {(parsed.cues.length > 0 || plain) && <div className="wb-lyrics-info"><div className="wb-lyric-reading">
         <p className="wb-lyric-note">{canSync ? (follow ? '随播放滚动 · 点击歌词跳转' : '已暂停自动滚动 · 当前句仍会高亮') : parsed.cues.length ? '时间轴未与音源核对，仅供阅读' : video ? 'B 站嵌入播放器未提供可用进度，歌词仅供阅读' : '纯文本 · 不自动滚动'}</p>
@@ -184,7 +183,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
       <div className="wb-lyric-reading wb-lyric-text wb-stanzas">{plain.stanzas.map((verse, i) => <p key={i}>{verse.map((line, j) => <Fragment key={j}>{j > 0 && <br />}{line}</Fragment>)}</p>)}</div>
     </div>
       : <div className="wb-no-lyrics" role="status">{result.status === 'running' ? <><span className="search-spinner" />正在查找歌词…</>
-        : result.status === 'error' ? '暂无歌词内容。' : result.status === 'instrumental' ? '纯音乐，没有歌词。' : result.status === 'review' ? '请选择要预览的歌词版本。' : detail.lyricLookupHint && video ? `按“${detail.lyricLookupHint}”查找后仍未匹配到歌词；投稿未提供明确歌手署名。` : lyricSource === 'recording' ? '这首歌没有随附歌词。可切换至 LRCLIB 查找。' : video && !(song?.lyricIdentity?.artist || detail.track.artist) ? '来源未提供明确歌手，暂无法匹配歌词。' : '暂未匹配到歌词。'}</div>}
+        : result.status === 'error' ? '暂无歌词内容。' : result.status === 'instrumental' ? '纯音乐，没有歌词。' : result.status === 'review' ? '请选择要预览的歌词版本。' : lyricSource === 'recording' ? '这首歌没有随附歌词。可切换至 LRCLIB 查找。' : video && !detail.track.artist ? '来源未提供明确歌手，暂无法匹配歌词。' : '暂未匹配到歌词。'}</div>}
     </section>
   </div>;
 }

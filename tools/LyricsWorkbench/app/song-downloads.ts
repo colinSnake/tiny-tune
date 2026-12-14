@@ -8,13 +8,15 @@ import { checked, failure, RequestFailure, type Failure } from './song-requests'
 
 export const songKey = (track: SongSummary) => `${track.provider}:${track.id}`;
 export const trackPath = (track: SongSummary) => `/api/songs/${track.provider}/${encodeURIComponent(track.id)}`;
+export const songDetailPath = (track: SongSummary) => track.videoSearchContext
+  ? `${trackPath(track)}?${new URLSearchParams({ videoSearchContext: track.videoSearchContext })}` : trackPath(track);
 export const canDownload = (track: SongSummary) => track.availability === 'ready' || track.availability === 'audio-only';
 const maxSongBytes = 33 * 1024 * 1024;
 export const maxBatchBytes = 160 * 1024 * 1024;
 
 type FetchSong = (path: string, init: { method: 'POST'; signal: AbortSignal; headers?: Record<string, string>; body?: string }) => Promise<Response>;
 type ManifestFields = Record<string, unknown>;
-type SongFile = { name: string; file: Blob; audio: Blob; bundle?: { stem: string; lyrics: string; release: SongSummary;
+type SongFile = { name: string; file: Blob; audio: Blob; recording?: SongSummary; bundle?: { stem: string; lyrics: string; release: SongSummary;
   source: ManifestFields; audioInfo: ManifestFields; lyricInfo: ManifestFields } };
 const fields = (value: unknown): ManifestFields => value && typeof value === 'object' && !Array.isArray(value) ? value as ManifestFields : {};
 const glyphsOf = (value: unknown) => Array.isArray(value) ? value.filter((glyph): glyph is string =>
@@ -50,7 +52,19 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
   signal.throwIfAborted();
   if (!file.size || file.size > maxSongBytes) throw new RequestFailure('下载文件为空或超过大小上限。');
   const stem = songStem(songWithManualMetadata(item, overrides));
-  if (mp3) return { name: `${stem}.mp3`, file, audio: file };
+  if (mp3) {
+    const hint = response.headers.get('x-tinytune-song');
+    const recording = songWithManualMetadata(item, overrides);
+    if (hint) {
+      const { title, artist } = fields(JSON.parse(decodeURIComponent(hint)));
+      if (typeof title !== 'string' || typeof artist !== 'string' || !title || !artist) {
+        throw new RequestFailure('下载结果缺少确认过的歌名或歌手。');
+      }
+      recording.title = title;
+      recording.artist = artist;
+    }
+    return { name: `${songStem(recording)}.mp3`, file, audio: file, recording };
+  }
 
   try {
     const { default: JSZip } = await import('jszip');
@@ -112,8 +126,8 @@ export async function prepareSongBatch(items: readonly SongSummary[], signal: Ab
       const bytes = await song.audio.arrayBuffer();
       signal.throwIfAborted();
       const bundle = song.bundle;
-      const { title, album, artist, releaseId, duration } = bundle?.release ?? archiveItem;
-      const path = paths.add({ provider: item.provider, album, artist, releaseId }, bundle?.stem ?? songStem(archiveItem));
+      const { title, album, artist, releaseId, duration } = bundle?.release ?? song.recording ?? archiveItem;
+      const path = paths.add({ provider: item.provider, album, artist, releaseId }, bundle?.stem ?? songStem(song.recording ?? archiveItem));
       zip.file(path.audio, bytes);
       if (bundle) {
         zip.file(path.lyrics, bundle.lyrics);

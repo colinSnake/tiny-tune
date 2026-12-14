@@ -1,6 +1,7 @@
 import { parseIsrc } from './audio';
 import { BodyTooLarge, readBounded } from './response-body';
 import { matchLyrics } from './match';
+import { matchVideoLyrics, matchesLyricIdentity, videoLyricQuery } from './video-lyrics';
 import type { Artist, LyricCandidate, Track, TrackPage } from './types';
 
 export class UpstreamError extends Error {
@@ -203,8 +204,27 @@ export class MusicSources {
     return this.lyricCandidate(row);
   }
 
+  private async lookupLyrics(track: Track, match: typeof matchLyrics, signal?: AbortSignal, videoQuery?: string) {
+    const structured = async () => {
+      const data = await this.query('lyrics', '/api/search', { track_name: track.title, artist_name: track.artist }, signal, 512 * 1024);
+      return rows(data, 'lyrics').slice(0, 20).map(row => this.lyricCandidate(row));
+    };
+    const combined = () => this.searchLyrics(videoQuery ?? `${track.title} ${track.artist}`, signal, 100);
+    const titleOnly = () => this.searchLyrics(track.title, signal, 100);
+    for (const search of videoQuery ? [combined, structured, titleOnly] : [structured, combined, titleOnly]) {
+      const candidates = await search();
+      signal?.throwIfAborted();
+      const result = match(track, candidates.filter(candidate => matchesLyricIdentity(track, candidate)));
+      if (result.status !== 'missing') return result;
+    }
+    return { status: 'missing' } as const;
+  }
+
   async lyrics(track: Track, signal?: AbortSignal) {
-    const data = await this.query('lyrics', '/api/search', { track_name: track.title, artist_name: track.artist }, signal);
-    return matchLyrics(track, rows(data, 'lyrics').slice(0, 20).map(row => this.lyricCandidate(row)));
+    return this.lookupLyrics(track, matchLyrics, signal);
+  }
+
+  async videoLyrics(track: Track, signal?: AbortSignal) {
+    return this.lookupLyrics(track, matchVideoLyrics, signal, videoLyricQuery(track));
   }
 }

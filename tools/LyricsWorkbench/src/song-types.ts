@@ -8,12 +8,14 @@ export type SongSummary = {
   /** Catalog-scoped ID of the verified release, not a video collection or a display label. */
   releaseId?: string;
   aliases?: { titles?: readonly string[]; artists?: readonly string[] };
+  /** Server-side search evidence for this Bilibili result. */
+  videoSearchContext?: string;
+  videoTitleUncertain?: boolean;
+  videoSourceTitle?: string;
 };
 export type SongDetail = SongSummary & {
   sourceUrl: string; licenseUrl: string | null; previewUrl: string | null;
   rightsUrl?: string; lyricSourceUrl?: string; credits?: string; bilibiliVideoId?: string; bilibiliPage?: number; downloadNote?: string;
-  /** Unambiguous credits read from the source post, never a search query or uploader name. */
-  lyricIdentity?: { title: string; artist: string };
   lyrics: { kind: 'timed' | 'plain'; text: string } | null;
 };
 export type SongCatalogStatus = { configured: boolean; bundlesEnabled: boolean; featured?: boolean; sources?: SongProvider[] };

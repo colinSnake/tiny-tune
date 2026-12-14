@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { videoLyricArtistHint, videoPostLyricIdentity, videoSongIdentity } from '../src/video-lyrics';
+import { videoLyricArtistHint, videoPostLyricIdentity, videoSearchEvidence, videoSongIdentity } from '../src/video-lyrics';
 
 test('an explicitly named Wu Bai collection retains the artist instead of promotional text', () => {
   for (const collection of [
@@ -48,7 +48,7 @@ test('a title without an explicit, unambiguous performer is not used for video l
 
 test('a lookup hint cannot override a conflicting collection performer or rename a credited recording', () => {
   const raw = '《告白气球》 - 周杰倫';
-  assert.deepEqual(videoSongIdentity(raw), { title: '《告白气球》', artist: '周杰伦' });
+  assert.deepEqual(videoSongIdentity(raw), { title: '告白气球', artist: '周杰伦' });
   assert.deepEqual(videoPostLyricIdentity(raw, '周杰倫'), { title: '告白气球', artist: '周杰伦' });
   assert.equal(videoPostLyricIdentity(raw, '另一位歌手'), undefined);
 });
@@ -57,9 +57,9 @@ test('a bracketed artist corroborated by a part credit wins over collection desc
   const collection = '精选【陈势安】经典歌曲合集！分集播放，带歌词，无损音质，推荐收藏！！！';
   assert.deepEqual(videoSongIdentity('天后-陈势安', collection), { title: '天后', artist: '陈势安' });
   assert.deepEqual(videoSongIdentity('2. 心之所往 - 陈势安-', collection), { title: '心之所往', artist: '陈势安' });
-  assert.deepEqual(videoSongIdentity('2. 天后 - 另一位歌手', collection), { title: '天后', artist: '另一位歌手' });
+  assert.deepEqual(videoSongIdentity('2. 天后 - 另一位歌手', collection), { title: '天后 - 另一位歌手', artist: '', videoTitleUncertain: true });
   assert.deepEqual(videoSongIdentity('1. 天后', '【国语】经典歌曲合集'), { title: '天后', artist: '' });
-  assert.deepEqual(videoSongIdentity('天后 - 经典'), { title: '天后 - 经典', artist: '' });
+  assert.deepEqual(videoSongIdentity('天后 - 经典'), { title: '天后 - 经典', artist: '', videoTitleUncertain: true });
 });
 
 test('an explicitly named Zhang Jie credit takes precedence over a conflicting collection title', () => {
@@ -87,4 +87,37 @@ test('Eason source credits resolve without a search hint or a confirmation', () 
   assert.equal(videoLyricArtistHint('Eason Chan'), '陈奕迅');
   assert.equal(videoLyricArtistHint('陈奕迅 爱情转移'), undefined);
   assert.equal(videoLyricArtistHint('../陈奕迅'), undefined);
+});
+
+test('a numbered Li Ronghao collection names the performer and cleans the first part title', () => {
+  assert.deepEqual(videoSongIdentity('不将就', '【李荣浩50首歌曲合集】带滚动歌词（分P）'), { title: '不将就', artist: '李荣浩' });
+  assert.deepEqual(videoSongIdentity('0001. 年少有为 【李荣浩歌曲合集】带滚动歌词（分P）', '【李荣浩等人歌曲合集】带滚动歌词（分P）'),
+    { title: '年少有为', artist: '' });
+  assert.deepEqual(videoSongIdentity('1. 模特', '【50首经典歌曲合集】'), { title: '模特', artist: '' });
+  assert.equal(videoLyricArtistHint('李榮浩'), '李荣浩');
+  assert.equal(videoLyricArtistHint('Rong Hao Li'), '李荣浩');
+  assert.equal(videoLyricArtistHint('李荣浩 李白'), undefined);
+});
+
+test('catalog names and aliases orient both orders without truncating titles or overriding labeled credits', () => {
+  const artist = { id: '1', name: '杨千嬅', aliases: ['楊千嬅', 'Miriam Yeung'], area: '', hint: '' };
+  const evidence = videoSearchEvidence('Miriam Yeung', [artist], []);
+  for (const raw of ['杨千嬅 - 野孩子', '野孩子 - 楊千嬅', 'Miriam Yeung - 野孩子']) {
+    assert.deepEqual(videoSongIdentity(raw, undefined, evidence), { title: '野孩子', artist: '杨千嬅' });
+  }
+  assert.deepEqual(videoSongIdentity('Miriam Yeung - 野孩子 - 回忆', undefined, evidence), { title: '野孩子 - 回忆', artist: '杨千嬅' });
+  assert.deepEqual(videoSongIdentity('《Miriam Yeung》 - 演唱：Another Artist', undefined, evidence), { title: 'Miriam Yeung', artist: 'Another Artist' });
+});
+
+test('song and conflicting artist queries only resolve exact catalog pairs', () => {
+  const raw = '陌生艺人 - 星空';
+  const song = { title: '星空', artist: '陌生艺人' };
+  const homonym = { id: '2', name: '星空', aliases: [], area: '', hint: '' };
+  const evidence = videoSearchEvidence('星空', [homonym], [song]);
+  assert.equal(evidence.artist, undefined);
+  assert.deepEqual(videoSongIdentity(raw, undefined, evidence), song);
+  assert.deepEqual(videoSongIdentity(raw, "五月天经典歌曲合集", evidence), song);
+  assert.deepEqual(videoSongIdentity('星空 - 另一首歌', undefined, evidence),
+    { title: '星空 - 另一首歌', artist: '', videoTitleUncertain: true });
+  assert.deepEqual(videoSongIdentity(raw), { title: raw, artist: '', videoTitleUncertain: true });
 });

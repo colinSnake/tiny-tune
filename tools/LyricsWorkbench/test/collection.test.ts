@@ -23,6 +23,44 @@ test('only trusts a matching version, credit and duration; exposes conflicts', (
   assert.equal(candidateResult({ ...candidate, synced: '[ar:artist]' }).status, 'missing');
 });
 
+test('LRCLIB retries a broad title-and-artist search when its structured search misses', async () => {
+  const seen: URL[] = [];
+  const sources = new MusicSources(async input => {
+    const url = new URL(String(input));
+    seen.push(url);
+    if (url.searchParams.has('track_name')) return Response.json([]);
+    return Response.json([{ id: 20261209, trackName: '年少有为', artistName: '李荣浩', albumName: '耳朵', duration: 279,
+      instrumental: false, syncedLyrics: '[00:01.00]回归测试歌词', plainLyrics: '' }]);
+  }, 0);
+  const result = await sources.lyrics({ id: 'recording', title: '年少有为', artist: '李荣浩', albums: ['耳朵'], duration: 279 });
+
+  assert.equal(result.status, 'timed');
+  assert.equal(seen.length, 2);
+  assert.equal(seen[0].searchParams.get('track_name'), '年少有为');
+  assert.equal(seen[0].searchParams.get('artist_name'), '李荣浩');
+  assert.equal(seen[1].searchParams.get('q'), '年少有为 李荣浩');
+});
+
+test('LRCLIB title-only fallback reviews verified aliases without offering other songs or performers', async () => {
+  const seen: URLSearchParams[] = [];
+  const lyric = { id: 30, trackName: '李白', artistName: 'Li, Ronghao', albumName: '模特', duration: 274,
+    instrumental: false, syncedLyrics: '[00:01.00]回归测试歌词', plainLyrics: '' };
+  const sources = new MusicSources(async input => {
+    const params = new URL(String(input)).searchParams;
+    seen.push(params);
+    return Response.json(params.get('q') === '李白' ? [lyric,
+      { ...lyric, id: 31, artistName: '另一位歌手' }, { ...lyric, id: 32, trackName: '模特' }] : []);
+  }, 0);
+
+  const result = await sources.lyrics({ id: 'recording', title: '李白', artist: '李荣浩', albums: ['模特'], duration: 274 });
+
+  assert.equal(result.status, 'review');
+  assert.deepEqual(result.candidates.map(candidate => candidate.id), [30]);
+  assert.deepEqual(seen.map(params => Object.fromEntries(params)), [
+    { track_name: '李白', artist_name: '李荣浩' }, { q: '李白 李荣浩' }, { q: '李白' },
+  ]);
+});
+
 test('provider uses fixed hosts and normalizes paging, durations and credits', async () => {
   const seen: URL[] = [];
   const fake: typeof fetch = async (input, init) => {

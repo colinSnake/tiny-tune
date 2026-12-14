@@ -86,3 +86,12 @@ test('manifest reports unresolved simplified variants for review, without rewrit
   assert.equal(output.files[0].text, '[ar:顧嘉煇]\n[00:01]我瞓咗，唔好嘈\n[00:03]作曲：顾嘉煇');
   assert.deepEqual(output.manifest.tracks[0].residualGlyphs, ['煇']);
 });
+
+test('simplified lyrics convert contextual aspect markers found in Chinese recordings', () => {
+  const track = { id: 'aspect', title: '測試曲', artist: '測試歌手', albums: [], duration: 8 };
+  const synced = '[ti:撐著]\r\n[00:01]還在撐著，仍被困著\r\n[00:05]揮著手，這部著作非常顯著';
+  const candidate = { id: 1, title: track.title, artist: track.artist, album: '', duration: 8, instrumental: false, synced, plain: '' };
+  const output = exportEntries([{ track, result: { status: 'timed', candidate } }]);
+  assert.equal(output.files[0].text, '[ti:撐著]\r\n[00:01]还在撑着，仍被困着\r\n[00:05]挥着手，这部著作非常显著');
+  assert.equal(output.manifest.tracks[0].residualGlyphs, undefined);
+});

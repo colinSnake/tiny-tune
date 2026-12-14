@@ -37,7 +37,7 @@ test('the local song API requires same-origin loopback, rechecks source permissi
   const { createServer } = await import('../src/server');
   const root = await mkdtemp(join(tmpdir(), 'tinytune-api-song-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const record = { ...track, provider: 'jamendo' as const, lyrics: { kind: 'timed' as const, text: '[00:01]原創詞' } };
+  const record = { ...track, provider: 'jamendo' as const, lyrics: { kind: 'timed' as const, text: '[ar:原創歌手]\n[00:01]撐著妳的傘' } };
   let available = true, audioRequests = 0;
   const app = await createServer({ localLibraryRoot: root,
     songs: { status: () => ({ configured: true, bundlesEnabled: true }), search: async () => [record],
@@ -60,7 +60,7 @@ test('the local song API requires same-origin loopback, rechecks source permissi
   const saved = await call('save');
   assert.equal(saved.statusCode, 200);
   assert.equal(saved.json().status, 'saved');
-  assert.equal(await readFile(join(root, saved.json().lyrics), 'utf8'), '[00:01]原创词');
+  assert.equal(await readFile(join(root, saved.json().lyrics), 'utf8'), '[ar:原創歌手]\n[00:01]撑着你的伞');
   assert.equal((await call('save')).json().status, 'exists');
   assert.equal(audioRequests, 1, 'a complete existing save does not fetch audio again');
   assert.deepEqual(await readFile(join(root, saved.json().audio)), audio);
@@ -160,7 +160,7 @@ test('catalog-only items save a vetted lyric without needing a local recording',
   assert.equal((await call(99)).json().status, 'exists');
 });
 
-test('Bilibili local save requires a deliberate lyric choice when ambiguous and never invents synchronized timing', async t => {
+test('Bilibili local save reports pending timing for both single and ambiguous cross-source lyric matches', async t => {
   const { createServer } = await import('../src/server');
   const { BilibiliDiscovery } = await import('../src/bilibili-discovery');
   const root = await mkdtemp(join(tmpdir(), 'tinytune-video-local-'));
@@ -190,44 +190,36 @@ test('Bilibili local save requires a deliberate lyric choice when ambiguous and 
     headers: { host, origin: `http://${host}` }, payload: { candidateId } });
   const first = await call(1);
   assert.equal(first.statusCode, 200, first.body);
-  assert.equal(first.json().lyricsIssue, 'review');
+  assert.equal(first.json().lyricsIssue, 'unsynced');
   assert.equal(first.json().lyrics, undefined);
   assert.equal(audioCalls, 1);
   const existing = await call(1, 102);
   assert.equal(existing.statusCode, 200, existing.body);
-  assert.equal(existing.json().status, 'lyrics-added');
-  assert.equal(existing.json().lyricsIssue, undefined);
-  assert.equal(existing.json().lyricsKind, 'plain');
-  assert.equal(await readFile(join(root, existing.json().lyrics), 'utf8'), '原创乙词');
+  assert.equal(existing.json().status, 'exists');
+  assert.equal(existing.json().lyricsIssue, 'unsynced');
+  assert.equal(existing.json().lyrics, undefined);
   assert.deepEqual(mp3Payload(await readFile(join(root, existing.json().audio))), mp3);
-  assert.equal(audioCalls, 2, 'adding words verifies encoded audio before writing beside a local file');
-  const repeated = (await call(1, 102)).json();
-  assert.equal(repeated.status, 'exists');
-  assert.equal(repeated.lyricsKind, 'plain', 'an existing text-only sidecar must not be reported like a timed one');
-  assert.equal(audioCalls, 2, 'complete existing files are never downloaded again');
-  assert.deepEqual(await readdir(join(root, '原创歌手')), ['晴天.lrc', '晴天.mp3']);
+  assert.equal(audioCalls, 1, 'an existing source-tagged recording needs no download');
+  assert.deepEqual(await readdir(join(root, '原创歌手')), ['晴天.mp3']);
   const partial = await call(3);
   assert.equal(partial.json().status, 'saved');
   assert.equal(partial.json().lyricsIssue, 'unavailable');
   assert.equal(partial.json().lyrics, undefined);
   const pair = await call(4);
   assert.equal(pair.json().status, 'saved');
-  assert.equal(pair.json().lyricsIssue, undefined);
-  assert.equal(pair.json().lyricsKind, 'plain');
-  assert.equal(await readFile(join(root, pair.json().lyrics), 'utf8'), '原创甲词');
+  assert.equal(pair.json().lyricsIssue, 'unsynced');
+  assert.equal(pair.json().lyrics, undefined);
 });
 
-test('verified audio with plain source lyrics saves a plain sidecar without inventing timing', async t => {
+test('verified audio with plain source lyrics reports pending timing without writing an LRC', async t => {
   const root = await mkdtemp(join(tmpdir(), 'tinytune-song-plain-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const result = await saveSongLocally(root, { ...track, lyrics: { kind: 'plain', text: 'Original words' } }, audio);
   assert.equal(result.status, 'saved');
-  assert.equal(result.lyricsIssue, undefined);
-  assert.equal(result.lyricsKind, 'plain');
-  assert.equal(await readFile(join(root, result.lyrics!), 'utf8'), 'Original words');
-  assert.deepEqual(await readdir(join(root, '原创歌手/真实发行')), ['原创歌.lrc', '原创歌.mp3']);
+  assert.equal(result.lyricsIssue, 'unsynced');
+  assert.equal(result.lyrics, undefined);
+  assert.deepEqual(await readdir(join(root, '原创歌手/真实发行')), ['原创歌.mp3']);
 });
-
 
 test('local save refuses timing markers in a plain lyric payload', async t => {
   const root = await mkdtemp(join(tmpdir(), 'tinytune-song-fake-timing-'));

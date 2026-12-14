@@ -53,41 +53,32 @@ test('local detail uses the server’s current sidecar state instead of stale se
   assert.deepEqual(detail.local, updated);
 });
 
-test('a video with a lyric lookup identity automatically requests lyrics even when display artist is missing', async t => {
+test('a video carries the same search context into detail and lyric requests', async t => {
   const original = globalThis.fetch;
   t.after(() => { globalThis.fetch = original; });
-  const track = { provider: 'bilibili-video' as const, id: 'BV1pdRTB8ESa-1', title: '《告白气球》周杰伦丨百万级录音棚试听', artist: '', album: '投稿', duration: 210, availability: 'audio-only' as const };
-  const row: WorkspaceRow = { kind: 'song', key: `${track.provider}:${track.id}`, versions: [], track };
-  const result = { status: 'plain', candidate: { id: 1, title: '告白气球', artist: '周杰伦', album: '', duration: 210,
-    instrumental: false, synced: '', plain: '虚构验收词' } };
-  globalThis.fetch = async url => Response.json(String(url).endsWith('/lyrics') ? { result } :
-    { track: { ...track, lyricIdentity: { title: '告白气球', artist: '周杰伦' }, lyrics: null } });
-  const detail = await fetchDetail(row, new AbortController().signal);
-  assert.equal(detail.track.title, track.title);
-  assert.deepEqual(detail.result, result);
-});
-
-test('an artist-only search passes a whitelisted lyric hint without changing the video credit', async t => {
-  const original = globalThis.fetch;
-  t.after(() => { globalThis.fetch = original; });
-  const track = { provider: 'bilibili-video' as const, id: 'BV1xN411x76o-1', title: 'Believer', artist: '', album: '投稿', duration: 204, availability: 'audio-only' as const };
+  const track = { provider: 'bilibili-video' as const, id: 'BV1xN411x76o-1', title: 'Believer', artist: 'Imagine Dragons',
+    album: '投稿', duration: 204, availability: 'audio-only' as const, videoSearchContext: 'fixture' };
   const row: WorkspaceRow = { kind: 'song', key: `${track.provider}:${track.id}`, versions: [], track };
   const calls: Array<{ url: string; body?: unknown }> = [];
-  const result = { status: 'plain', candidate: { id: 12, title: 'Believer', artist: 'Imagine Dragons', album: 'Night Visions', duration: 204,
-    instrumental: false, synced: '', plain: '回归测试歌词' } };
   globalThis.fetch = async (url, init) => {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
     calls.push({ url: String(url), body });
-    return Response.json(String(url).endsWith('/lyrics') ? { result, lyricArtistHint: 'Imagine Dragons' }
+    return Response.json(String(url).endsWith('/lyrics') ? { result: { status: 'missing' } }
       : { track: { ...track, sourceUrl: 'https://example.com', lyrics: null } });
   };
 
-  const data = await fetchDetail(row, new AbortController().signal, undefined, undefined, false, '梦龙乐队');
-  assert.deepEqual(calls[1]?.body, { artistHint: 'Imagine Dragons' });
-  assert.equal(data.lyricLookupHint, 'Imagine Dragons');
-  assert.equal(data.song?.artist, '', 'the query alias must not become source metadata');
-  assert.equal(data.track.artist, '', 'the query alias must not become the displayed recording credit');
-  assert.deepEqual(data.result, result);
+  const data = await fetchDetail(row, new AbortController().signal);
+  assert.deepEqual(calls, [
+    { url: `/api/songs/bilibili-video/${track.id}?videoSearchContext=fixture`, body: undefined },
+    { url: `/api/songs/bilibili-video/${track.id}/lyrics`, body: { videoSearchContext: 'fixture' } },
+  ]);
+  assert.equal(data.track.artist, 'Imagine Dragons');
+
+  track.artist = '';
+  track.title = 'Imagine Dragons - Believer';
+  calls.length = 0;
+  assert.equal((await fetchDetail(row, new AbortController().signal)).result.status, 'missing');
+  assert.equal(calls.length, 1, 'unverified attribution must not initiate a lyric lookup');
 });
 
 test('retrying online lyrics keeps the loaded audio and requests only the lyric endpoint', async t => {

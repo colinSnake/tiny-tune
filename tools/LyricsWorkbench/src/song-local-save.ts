@@ -27,7 +27,7 @@ export type SongLocalSaveResult = {
   status: 'saved' | 'lyrics-added' | 'lyrics-saved' | 'exists' | 'conflict';
   audio?: string;
   lyrics?: string;
-  lyricsIssue?: 'missing' | 'unsynced' | 'unavailable' | 'review';
+  lyricsIssue?: 'missing' | 'unsynced' | 'unavailable';
   lyricsKind?: 'plain' | 'protected';
   residualGlyphs?: string[];
   coverIssue?: 'missing' | 'unavailable';
@@ -148,8 +148,8 @@ async function inspectSong(dir: Directory, folders: string[], stem: string, side
 }
 
 export async function saveSongLocally(root: string, track: SongDetail, source: Buffer | (() => Promise<Buffer>), legacyVideoTitle?: string,
-  lyricScript: LyricScript = defaultLyricScript, videoTargets?: VideoSaveTargets, saveDirectoryArtist?: string): Promise<SongLocalSaveResult> {
-  const directoryArtist = track.provider === 'bilibili-video' && !track.artist.trim() ? saveDirectoryArtist?.trim() ?? '' : track.artist.trim();
+  lyricScript: LyricScript = defaultLyricScript, videoTargets?: VideoSaveTargets): Promise<SongLocalSaveResult> {
+  const directoryArtist = track.artist.trim();
   if (track.provider === 'bilibili-video' && (!directoryArtist || !track.title.trim())) throw new SongError('未能可靠识别这条投稿的歌手和歌名，请选择署名清楚的单曲或分集，未创建未知歌手目录。', 409);
   const invalid = () => new SongError('此录音未通过下载验证。', 409);
   const validated = (audio: Buffer) => { if (!audio.length || audio.length > maxAudioBytes) throw invalid(); return audio; };
@@ -159,16 +159,13 @@ export async function saveSongLocally(root: string, track: SongDetail, source: B
   const payload = track.lyrics && Buffer.byteLength(text) <= maxLyricsBytes &&
     (track.lyrics.kind !== 'timed' || track.availability === 'ready' && track.duration > 0)
     ? prepareLyricPayload(text, track.duration, lyricScript, track.lyrics.kind, 0.5) : undefined;
-  const sidecar = payload ? (audio: Buffer) => {
-    if (payload.kind === 'timed') {
-      const actual = mp3Duration(audio);
-      if (actual === null || lyricQualityIssue(payload.text, actual, 0)) return;
-    }
+  const sidecar = payload?.kind === 'timed' ? (audio: Buffer) => {
+    const actual = mp3Duration(audio);
+    if (actual === null || lyricQualityIssue(payload.text, actual, 0)) return;
     return payload.text;
   } : undefined;
-  const report = (result: SongLocalSaveResult): SongLocalSaveResult => result.lyrics && payload && (result.status === 'saved' || result.status === 'lyrics-added')
-    ? { ...result, ...(payload.kind === 'plain' ? { lyricsKind: 'plain' as const } : {}),
-      ...(payload.residualGlyphs ? { residualGlyphs: payload.residualGlyphs } : {}) }
+  const report = (result: SongLocalSaveResult): SongLocalSaveResult => result.lyrics && payload?.kind === 'timed' && (result.status === 'saved' || result.status === 'lyrics-added')
+    ? { ...result, ...(payload.residualGlyphs ? { residualGlyphs: payload.residualGlyphs } : {}) }
     : result.audio && !result.lyrics && track.lyrics ? { ...result, lyricsIssue: 'unsynced' } : result;
   let downloading: Promise<Buffer> | undefined;
   const loadAudio = () => downloading ??= (typeof source === 'function' ? source().then(validated) : Promise.resolve(source));

@@ -41,7 +41,7 @@ test('lyric-only row does not suggest that an unavailable song simply has not be
 
 test('identified video rows show a clean title and human-readable edition without losing the source title', () => {
   const title = '【4K60帧】《告白气球》——周杰伦';
-  const row: WorkspaceRow = { ...track, track: { ...track.track, title, artist: '', provider: 'bilibili-video' } };
+  const row: WorkspaceRow = { ...track, track: { ...track.track, title: '告白气球', artist: '周杰伦', videoSourceTitle: title, provider: 'bilibili-video' } };
   const html = render(row);
   assert.match(html, /<strong>告白气球<\/strong>/);
   assert.match(html, /周杰伦 · 4K 60 帧/);

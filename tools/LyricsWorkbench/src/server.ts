@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { relative, resolve } from 'node:path';
 import { readFile } from 'node:fs/promises';
@@ -8,7 +9,7 @@ import { isMbid, MusicSources as DefaultMusicSources, UpstreamError } from './pr
 import type { Artist, LyricResult, Track } from './types';
 import { LocalMusicLibrary } from './local-library';
 import { localBatchLimit, localTrackId, type LocalLyricChoice } from './local-library-types';
-import { isSongId, JamendoCatalog, songSourceError, songZip, type SongCatalog } from './songs';
+import { isSongId, JamendoCatalog, songSourceError, songZip, SongError, type SongCatalog } from './songs';
 import { PublishedCatalog } from './published-songs';
 import { BilibiliCatalog } from './bilibili-songs';
 import { BilibiliDiscovery, isBilibiliVideoId } from './bilibili-discovery';
@@ -19,12 +20,12 @@ import { saveLyricsLocally, saveSongLocally, type SongLocalSaveResult } from './
 import { LyricsCatalog } from './lyrics-catalog';
 import { matchLyrics, normalize } from './match';
 import { chooseLyrics } from './workbench';
-import { manualVideoArtist, manualVideoTitle, matchVideoLyrics, videoLyricArtistHint, videoLyricQuery } from './video-lyrics';
+import { manualVideoArtist, manualVideoTitle, matchVideoLyrics, videoLyricQuery, videoSearchEvidence, type VideoSearchEvidence } from './video-lyrics';
 import { rankSongs, songProviders, songProviderLabels, type SongDetail, type SongProvider } from './song-types';
 
 type Sources = Pick<MusicSources, 'artists' | 'recordings' | 'collect'>;
 type ServerOptions = {
-  sources?: Sources; songs?: SongCatalog; publishedSongs?: SongCatalog | false; lyricSongs?: SongCatalog | false;
+  sources?: Sources; musicSources?: MusicSources; songs?: SongCatalog; publishedSongs?: SongCatalog | false; lyricSongs?: SongCatalog | false;
   bilibiliSongs?: SongCatalog | false; bilibiliVideos?: BilibiliDiscovery | false; songDownloadTimeout?: number;
   developmentRoot?: string; staticRoot?: string; logger?: boolean;
   localFontPath?: string;
@@ -109,7 +110,7 @@ function audioRange(value: string, size: number): { start: number; end: number }
 
 export async function createServer(options: ServerOptions = {}) {
   const app = Fastify({ logger: options.logger ?? false });
-  const defaultSources = new DefaultMusicSources();
+  const defaultSources = options.musicSources ?? new DefaultMusicSources();
   const sources = options.sources ?? defaultSources;
   const artistSearches = new Map<string, { artists: Artist[]; expiresAt: number }>();
 
@@ -125,6 +126,18 @@ export async function createServer(options: ServerOptions = {}) {
     }
   }
 
+  async function searchArtists(query: string, signal: AbortSignal) {
+    const cached = artistSearches.get(query);
+    if (cached && cached.expiresAt > Date.now()) return cached.artists;
+    artistSearches.delete(query);
+    const artists = await sources.artists(query, signal);
+    signal.throwIfAborted();
+    artistSearches.set(query, { artists, expiresAt: Date.now() + 2 * 60_000 });
+    const oldest = artistSearches.size > 64 ? artistSearches.keys().next().value : undefined;
+    if (oldest !== undefined) artistSearches.delete(oldest);
+    return artists;
+  }
+
   app.get('/api/catalog', async (request, reply) => {
     const params = new URL(request.url, 'http://127.0.0.1').searchParams;
     const query = params.get('q')?.trim();
@@ -132,15 +145,7 @@ export async function createServer(options: ServerOptions = {}) {
     const context = requestSignal(request, reply);
     try {
       if (query && !artistId && query.length <= 120) {
-        const cached = artistSearches.get(query);
-        if (cached && cached.expiresAt > Date.now()) return { artists: cached.artists };
-        artistSearches.delete(query);
-        const artists = await sources.artists(query, context.signal);
-        context.signal.throwIfAborted();
-        artistSearches.set(query, { artists, expiresAt: Date.now() + 2 * 60_000 });
-        const oldest = artistSearches.size > 64 ? artistSearches.keys().next().value : undefined;
-        if (oldest !== undefined) artistSearches.delete(oldest);
-        return { artists };
+        return { artists: await searchArtists(query, context.signal) };
       }
       if (artistId && !query && isMbid(artistId)) {
         const offset = params.get('offset') ?? '0';
@@ -276,6 +281,33 @@ export async function createServer(options: ServerOptions = {}) {
     const catalog = catalogs[provider];
     return catalog && catalog.status().configured;
   });
+  const videoSearches = new Map<string, { evidence: VideoSearchEvidence; ids: Set<string> }>();
+  const lookUpVideoArtists = !options.bilibiliVideos || !!options.sources || !!options.musicSources;
+  const videoMetadataSources = [publishedSongs, bilibiliSongs, options.bilibiliVideos && !options.lyricSongs && !options.musicSources ? false : lyricSongs]
+    .flatMap(catalog => catalog ? [catalog] : []);
+  async function searchVideos(query: string, signal: AbortSignal) {
+    if (!bilibiliVideos) return [];
+    const budget = AbortSignal.any([signal, AbortSignal.timeout(4500)]);
+    const evidence = Promise.all([
+      lookUpVideoArtists ? searchArtists(query, budget).catch(() => []) : [],
+      Promise.all(videoMetadataSources.map(catalog => catalog.search(query, budget).catch(() => []))),
+    ]).then(([artists, tracks]) => videoSearchEvidence(query, artists, tracks.flat()));
+    const tracks = await bilibiliVideos.search(query, signal, evidence);
+    const resolved = await evidence;
+    if (!tracks.length || !resolved.artist && !resolved.tracks.length) return tracks;
+    const key = randomUUID();
+    videoSearches.set(key, { evidence: resolved, ids: new Set(tracks.map(track => track.id)) });
+    if (videoSearches.size > 128) videoSearches.delete(videoSearches.keys().next().value!);
+    return tracks.map(track => ({ ...track, videoSearchContext: key }));
+  }
+
+  function videoEvidence(id: string, key: unknown) {
+    if (key === undefined) return;
+    const search = typeof key === 'string' ? videoSearches.get(key) : undefined;
+    if (!search?.ids.has(id)) throw new SongError('这条搜索结果已失效，请重新搜索并确认歌曲。', 409);
+    return search.evidence;
+  }
+
   let activeDownloads = 0;
 
   async function withSongRequest(request: FastifyRequest, reply: FastifyReply, timeout: number,
@@ -296,20 +328,21 @@ export async function createServer(options: ServerOptions = {}) {
     }
   }
 
-  async function songLyrics(track: SongDetail, signal: AbortSignal, searchArtistHint?: unknown, manualArtist?: string): Promise<{ track: Track; result: LyricResult; lyricArtistHint?: string }> {
+  async function songLyrics(track: SongDetail, signal: AbortSignal): Promise<{ track: Track; result: LyricResult }> {
     const video = track.provider === 'bilibili-video';
-    const { title, artist } = video && track.lyricIdentity ? track.lyricIdentity : track;
+    const { title, artist } = track;
     const recording: Track = { id: `${track.provider}:${track.id}`, title, artist,
       albums: !video && track.album ? [track.album] : [], duration: track.duration || null };
-    const hintedArtist = video && !artist ? manualArtist ?? (typeof searchArtistHint === 'string' ? videoLyricArtistHint(searchArtistHint) : undefined) : undefined;
-    const lookupArtist = artist || hintedArtist || '';
-    const lookupTrack = lookupArtist === artist ? recording : { ...recording, artist: lookupArtist };
-    if (!title || !lookupArtist) return { track: recording, result: { status: 'missing' } };
-    const find = options.localLyricSearch ?? ((query: string, signal?: AbortSignal) => defaultSources.searchLyrics(query, signal, 100));
-    const candidates = (await find(video ? videoLyricQuery(lookupTrack) : `${title} ${artist}`, signal)).slice(0, 100);
+    if (!title || !artist) return { track: recording, result: { status: 'missing' } };
+    let result: LyricResult;
+    if (options.localLyricSearch) {
+      const candidates = (await options.localLyricSearch(video ? videoLyricQuery(recording) : `${title} ${artist}`, signal)).slice(0, 100);
+      result = (video ? matchVideoLyrics : matchLyrics)(recording, candidates);
+    } else {
+      result = await (video ? defaultSources.videoLyrics(recording, signal) : defaultSources.lyrics(recording, signal));
+    }
     signal.throwIfAborted();
-    return { track: recording, result: video ? matchVideoLyrics(lookupTrack, candidates) : matchLyrics(recording, candidates),
-      ...(hintedArtist ? { lyricArtistHint: hintedArtist } : {}) };
+    return { track: recording, result };
   }
 
   app.get('/api/songs/status', async (_request, reply) => {
@@ -330,14 +363,14 @@ export async function createServer(options: ServerOptions = {}) {
       if (!provider) return badInput(reply, '不支持的搜索来源。');
       const catalog = catalogs[provider];
       if (!catalog) return reply.code(404).send({ error: '搜索来源未启用。' });
-      return withSongRequest(request, reply, 18_000, async signal => ({ tracks: rankSongs(await catalog.search(q, signal), q) }));
+      return withSongRequest(request, reply, 18_000, async signal => ({ tracks: rankSongs(await (provider === 'bilibili-video' ? searchVideos(q, signal) : catalog.search(q, signal)), q) }));
     }
     return withSongRequest(request, reply, 18_000, async signal => {
       const active = searchSources();
       if (!active.length) return { tracks: await songs.search(q, signal) };
       const results = await Promise.allSettled(active.map(async provider => {
         const catalog = catalogs[provider];
-        return catalog ? await catalog.search(q, signal) : [];
+        return provider === 'bilibili-video' ? searchVideos(q, signal) : catalog ? catalog.search(q, signal) : [];
       }));
       signal.throwIfAborted();
       const failures = results.flatMap((result, i) => result.status === 'rejected' ? [{ provider: active[i], error: result.reason }] : []);
@@ -348,12 +381,18 @@ export async function createServer(options: ServerOptions = {}) {
       return { tracks, ...(warnings.length ? { warning: `${warnings.join('；')}。` } : {}) };
     });
   });
-  app.get<{ Params: { provider: string; id: string } }>('/api/songs/:provider/:id', async (request, reply) => {
+  app.get<{ Params: { provider: string; id: string }; Querystring: { videoSearchContext?: string } }>('/api/songs/:provider/:id', async (request, reply) => {
     const { id, provider } = request.params;
     if (!validId(provider, id)) return badInput(reply, '无效的录音 ID。');
     const catalog = getSongCatalog(provider);
     if (!catalog) return reply.code(404).send({ error: '录音来源未启用。' });
-    return withSongRequest(request, reply, 18_000, async signal => ({ track: (await catalog.detail(id, signal)).track }));
+    return withSongRequest(request, reply, 18_000, async signal => {
+      const key = request.query.videoSearchContext;
+      const { track } = provider === 'bilibili-video' && bilibiliVideos
+        ? await bilibiliVideos.detail(id, signal, videoEvidence(id, key))
+        : await catalog.detail(id, signal);
+      return { track: key && track.provider === 'bilibili-video' ? { ...track, videoSearchContext: key } : track };
+    });
   });
   app.post<{ Params: { provider: string; id: string; mode: string } }>('/api/songs/:provider/:id/:mode', { bodyLimit: 1024 }, async (request, reply) => {
     if (request.headers.origin && request.headers.origin !== `${request.protocol}://${request.host}`) return reply.code(403).send();
@@ -365,12 +404,14 @@ export async function createServer(options: ServerOptions = {}) {
     if (!validId(provider, id)) return badInput(reply, '无效的录音 ID。');
     const catalog = getSongCatalog(provider);
     if (!catalog) return reply.code(404).send({ error: '录音来源未启用。' });
+    const optionsBody = request.body as { lyricScript?: unknown; alternate?: unknown; lyricSource?: unknown; videoSearchContext?: unknown; manualArtist?: unknown; manualTitle?: unknown } | undefined | null;
+    const key = optionsBody?.videoSearchContext;
     if (mode === 'lyrics') return withSongRequest(request, reply, 25_000, async signal => {
-      const { track } = await catalog.detail(id, signal);
-      const lyricsBody = request.body as { artistHint?: unknown } | undefined | null;
-      return songLyrics(track, signal, provider === 'bilibili-video' ? lyricsBody?.artistHint : undefined);
+      const { track } = provider === 'bilibili-video' && bilibiliVideos
+        ? await bilibiliVideos.detail(id, signal, videoEvidence(id, key))
+        : await catalog.detail(id, signal);
+      return songLyrics(track, signal);
     });
-    const optionsBody = request.body as { lyricScript?: unknown; alternate?: unknown; candidateId?: unknown; lyricSource?: unknown; saveArtistHint?: unknown; manualArtist?: unknown; manualTitle?: unknown } | undefined | null;
     const lyricSource = optionsBody?.lyricSource;
     if (lyricSource !== undefined && lyricSource !== 'lrclib' && lyricSource !== 'recording') return badInput(reply, '不支持的歌词来源。');
     const manualArtist = manualVideoArtist(optionsBody?.manualArtist);
@@ -415,24 +456,17 @@ export async function createServer(options: ServerOptions = {}) {
         if (mode === 'save') {
           let track: SongDetail, download: () => Promise<Buffer>, legacyVideoTitle: string | undefined;
           let lyricsIssue: SongLocalSaveResult['lyricsIssue'];
-          let saveDirectoryArtist: string | undefined;
           let videoSource: Awaited<ReturnType<BilibiliDiscovery['mp3Source']>> | undefined;
           if (provider === 'bilibili-video' && bilibiliVideos) {
-            const result = videoSource = await bilibiliVideos.mp3Source(id, signal, manualArtist, manualTitle);
+            const result = videoSource = await bilibiliVideos.mp3Source(id, signal, manualArtist, manualTitle, videoEvidence(id, key));
             track = result.track; download = result.audio; legacyVideoTitle = result.downloadTitle;
-            if (!track.artist.trim()) {
-              saveDirectoryArtist = manualArtist ?? (typeof optionsBody?.saveArtistHint === 'string'
-                ? videoLyricArtistHint(optionsBody.saveArtistHint) : undefined);
-            }
             if (lyricSource === 'recording') {
               if (!track.lyrics) lyricsIssue = 'missing';
             } else {
               try {
-                const { result: found } = await songLyrics(track, AbortSignal.any([signal, AbortSignal.timeout(12_000)]), saveDirectoryArtist, manualArtist);
-                const candidate = found.status === 'plain' ? found.candidate : found.status === 'review'
-                  ? found.candidates.find(candidate => candidate.id === optionsBody?.candidateId) : undefined;
-                if (candidate?.plain.trim()) track = { ...track, lyrics: { kind: 'plain', text: candidate.plain } };
-                else lyricsIssue = found.status === 'missing' ? 'missing' : found.status === 'review' ? 'review' : 'unsynced';
+                const { result: found } = await songLyrics(track, AbortSignal.any([signal, AbortSignal.timeout(12_000)]));
+                // A text match does not establish that the video's recording uses the provider's timeline.
+                lyricsIssue = found.status === 'missing' ? 'missing' : 'unsynced';
               } catch {
                 signal.throwIfAborted();
                 lyricsIssue = 'unavailable';
@@ -444,21 +478,23 @@ export async function createServer(options: ServerOptions = {}) {
             track = record.track; download = () => catalog.audio(record, signal);
           }
           signal.throwIfAborted();
-          const directoryTrack = saveDirectoryArtist ? { ...track, artist: saveDirectoryArtist } : track;
-          const videoTargets = local && directoryTrack.provider === 'bilibili-video' && directoryTrack.artist && directoryTrack.title ? await local.videoSaveTargets(directoryTrack, videoSource?.originalTitle) : undefined;
+          const videoTargets = local && track.provider === 'bilibili-video' ? await local.videoSaveTargets(track, videoSource?.originalTitle) : undefined;
           const result = await saveSongLocally(options.localLibraryRoot!, track, async () => {
             signal.throwIfAborted();
             const audio = await download();
             signal.throwIfAborted();
             return audio;
-          }, legacyVideoTitle, lyricScript, videoTargets, saveDirectoryArtist);
+          }, legacyVideoTitle, lyricScript, videoTargets);
           if (result.status === 'saved' || result.status === 'lyrics-added') local?.invalidate();
           return { ...result, ...(result.audio && !result.lyrics && lyricsIssue ? { lyricsIssue } : {}),
             ...(result.status === 'saved' && videoSource?.coverIssue ? { coverIssue: videoSource.coverIssue } : {}) };
         }
         let body: Buffer, filename: string;
         if (mode === 'mp3' && bilibiliVideos) {
-          const download = await bilibiliVideos.mp3(id, signal, manualArtist, manualTitle);
+          const download = await bilibiliVideos.mp3(id, signal, manualArtist, manualTitle, videoEvidence(id, key));
+          const { title, artist } = download.track;
+          const identity = encodeURIComponent(JSON.stringify({ title, artist }));
+          reply.header('X-Tinytune-Song', identity);
           body = download.body;
           filename = `${songTitleStem(download.track.title)}.mp3`;
         } else ({ body, filename } = await songZip(catalog, id, signal, lyricScript));

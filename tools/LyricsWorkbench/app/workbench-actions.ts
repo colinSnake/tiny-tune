@@ -10,12 +10,12 @@ import type { SongLocalSaveResult } from '../src/song-local-save';
 import { canDownload, fetchSongFile, glyphNotice, prepareSongBatch, songKey, trackPath } from './song-downloads';
 import { failure } from './song-requests';
 import { detailCacheKey, fetchDetail, jsonRequest, type WorkbenchDetail, type WorkbenchState } from './workbench-state';
-import { uncreditedVideoSavePayload, videoArtistRequests } from './workbench-save-confirmation';
+import { videoMetadataPayload, videoArtistRequests } from './workbench-save-confirmation';
 import { download } from './ui';
 import type { SavedFileLocation } from './workbench-save-locations';
 import { useToast, type ToastMessage } from './toast';
 
-type PendingArtistAction = { rows: WorkspaceRow[]; mode: 'save' | 'export'; query: string; tracks: SongSummary[]; explicit?: { key: string; approval: LyricApproval } };
+type PendingArtistAction = { rows: WorkspaceRow[]; mode: 'save' | 'export'; tracks: SongSummary[]; explicit?: { key: string; approval: LyricApproval } };
 
 const saveReason: Record<LocalSaveResult['status'], string> = { saved: '已保存', exists: '已有歌词', changed: '音频或歌词文件已变化，请重新搜索',
   review: '歌词候选过期或未通过核对，请重新查词', ambiguous: '存在同名音频，未写入', unsynced: '没有可用时码，未保存歌词',
@@ -38,9 +38,9 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
   function run(rows: WorkspaceRow[], mode: 'save' | 'export', explicit?: { key: string; approval: LyricApproval }) {
     if (!rows.length || task.current || pendingArtist.current) return;
     const tracks = rows.slice(0, 50).flatMap(row => row.kind === 'song' && canDownload(row.track) ? [selectedSong(row)] : []);
-    const review = videoArtistRequests(tracks, state.submitted);
+    const review = videoArtistRequests(tracks);
     if (review.length) {
-      const request = { rows: rows.slice(), mode, query: state.submitted, tracks: review, explicit };
+      const request = { rows: rows.slice(), mode, tracks: review, explicit };
       pendingArtist.current = request; setArtistRequest(request);
       // No network task has started. Keeping the opener enabled also lets the modal restore keyboard focus.
       setJob(undefined);
@@ -77,7 +77,7 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
     const cacheKey = detailCacheKey(row, version, state.lyricSource);
     const cached = state.cache.current.get(cacheKey);
     if (cached && cached.result.status !== 'error') return cached;
-    const data = await fetchDetail(row, signal, version, undefined, false, state.submitted, state.lyricSource);
+    const data = await fetchDetail(row, signal, version, undefined, false, state.lyricSource);
     signal.throwIfAborted();
     if (data.result.status !== 'error') state.cache.current.set(cacheKey, data);
     return data;
@@ -109,7 +109,7 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
       if (result.status === 'saved' && result.audio && !result.lyrics) audioOnly++;
       if (result.lyricsIssue === 'missing') missingLyrics++;
       else if (result.lyricsIssue) {
-        const reason = result.lyricsIssue === 'review' ? '有多个歌词版本，请选择版本后重试' : result.lyricsIssue === 'unsynced' ? '未核对到这版音频的同步时码'
+        const reason = result.lyricsIssue === 'unsynced' ? '未核对到这版音频的同步时码，可在本地曲库核对后补齐'
           : '歌词来源暂不可用，可稍后重试';
         lyricWarnings.push(`${title}：音频已在曲库，歌词未保存（${reason}）`);
       }
@@ -141,9 +141,8 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
               const track = selectedSong(row);
               const edits = metadata.get(songKey(track));
               const result = await jsonRequest<SongLocalSaveResult>(`${trackPath(track)}/save`, signal,
-                { lyricScript, ...(track.provider === 'bilibili-video' ? { lyricSource: state.lyricSource,
-                  ...(choices.has(row.key) ? { candidateId: choices.get(row.key) } : {}) } : {}),
-                  ...uncreditedVideoSavePayload({ ...row, track }, state.submitted, edits),
+                { lyricScript, ...(track.provider === 'bilibili-video' ? { lyricSource: state.lyricSource } : {}),
+                  ...videoMetadataPayload(track, edits),
                   ...(track.provider === 'lrclib' && track.id !== row.track.id ? { alternate: true } : {}) });
               recordSave(row, result, edits?.manualTitle ?? track.title);
             } catch (error) { signal.throwIfAborted(); skipped.push(`${row.track.title}：${failure(error).message}`); }

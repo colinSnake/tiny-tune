@@ -231,7 +231,7 @@ test('Fastify does not expose a local interface font when no private asset is co
   }
 });
 
-test('video lyric lookup may use an allowlisted search artist hint without attributing the source post', async () => {
+test('video lyric lookup ignores client-supplied artist guesses for uncredited posts', async () => {
   const sourceTrack = {
     provider: 'bilibili-video' as const, id: 'BV1xN411x76o-1', title: 'Believer', artist: '', album: 'B 站投稿', duration: 204,
     availability: 'audio-only' as const, sourceUrl: 'https://www.bilibili.com/video/BV1xN411x76o', licenseUrl: null, previewUrl: null, lyrics: null,
@@ -255,16 +255,15 @@ test('video lyric lookup may use an allowlisted search artist hint without attri
 
     const hinted = await request('Imagine Dragons');
     assert.equal(hinted.statusCode, 200);
-    assert.equal(hinted.json().result.status, 'plain');
-    assert.equal(hinted.json().lyricArtistHint, 'Imagine Dragons');
-    assert.equal(hinted.json().track.artist, '', 'the search hint must not be returned as source metadata');
-    assert.deepEqual(calls, ['Believer Imagine Dragons']);
+    assert.equal(hinted.json().result.status, 'missing');
+    assert.equal(hinted.json().track.artist, '');
+    assert.deepEqual(calls, []);
 
     const rejectedHint = await request('Another Singer');
     assert.equal(rejectedHint.statusCode, 200);
     assert.equal(rejectedHint.json().result.status, 'missing');
     assert.equal(rejectedHint.json().lyricArtistHint, undefined);
-    assert.equal(calls.length, 1, 'unrecognized hints must not broaden the lyric query');
+    assert.equal(calls.length, 0);
   } finally {
     await server.close();
   }

@@ -143,7 +143,7 @@ export default function Workbench() {
               lyricOptions={<>
                 {lrclibRow && <label className="wb-version">歌词版本<select aria-label="歌词版本" value={state.version?.id ?? lrclibRow.versions[0].id} onChange={event => { const choice = lrclibRow.versions.find(item => item.id === event.target.value); if (choice) chooseVersion(choice); }}>{lrclibRow.versions.map(version => <option key={version.id} value={version.id}>{version.title} · {version.artist} · {formatTime(version.duration)}</option>)}</select></label>}
                 {lyricVersions.length > 0 && <label className="wb-version">匹配歌词<select aria-label="匹配歌词" value={(requiresLyricChoice ? candidateId : chosen?.candidate.id) ?? ''} onChange={event => chooseCandidate(Number(event.target.value))}>{(!chosen || requiresLyricChoice && candidateId === undefined) && <option value={''} disabled>选择歌词版本</option>}{lyricVersions.map((candidate: LyricCandidate) => <option key={candidate.id} value={candidate.id}>{candidate.title} · {candidate.album || '未知版本'} · {candidate.artist} · {formatTime(candidate.duration)}</option>)}</select></label>}
-                {videoLyricReview && candidateId === undefined && <p className="wb-hint" role="status">当前只预览首个版本，保存歌词前请先选择版本。</p>}
+                {videoLyricReview && candidateId === undefined && <p className="wb-hint" role="status">当前预览首个版本，可切换查看其他歌词。</p>}
                 {chosen?.mode === 'plain' && detail.song?.provider !== 'bilibili-video' && <p className="wb-hint" role="status">未核对到这版音频的可用时码，仅供阅读。</p>}
                 {detail.local?.lyricsKind === 'timed' && detail.result.status === 'timed' && detail.result.candidate.id === -1 && <p className="wb-lyric-note">正在使用本地同步歌词。</p>}
                 {detail.local?.lyricsKind === 'plain' && <p className="wb-lyric-note" role="status">{detail.findingTiming ? '正在查找时码，仍显示本地歌词。'
@@ -155,7 +155,7 @@ export default function Workbench() {
       </section>
     </section>
 
-    {actions.artistRequest && <WorkbenchArtistDialog tracks={actions.artistRequest.tracks} query={actions.artistRequest.query}
+    {actions.artistRequest && <WorkbenchArtistDialog tracks={actions.artistRequest.tracks}
       mode={actions.artistRequest.mode} onConfirm={actions.confirmArtists} onDismiss={actions.cancelArtists} />}
 
     <footer className="site-footer wb-footer"><span>听页 · 歌曲与歌词工作台</span><span>只下载来源明确开放的音频。有匹配歌词时可一起保存。</span></footer>

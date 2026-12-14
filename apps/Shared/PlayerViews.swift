@@ -292,6 +292,7 @@ private struct VerticalVolumeSlider: NSViewRepresentable {
     func makeNSView(context: Context) -> FocusedSlider {
         let slider = FocusedSlider()
         slider.cell = MacDotSliderCell()
+        slider.focusRingType = .none
         slider.minValue = 0
         slider.maxValue = 1
         slider.target = context.coordinator

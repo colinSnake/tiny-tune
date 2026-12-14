@@ -6,8 +6,8 @@ import { songProviderLabels, songProviders, type SongAvailability, type SongCata
 import type { Artist, ItemState, Track, TrackPage } from '../src/types';
 import { localSearchTerms, workspaceRows, type WorkspaceRow } from '../src/workbench';
 import { checked, failure, SongSearchRequest, type SourceResult } from './song-requests';
-import { songKey, trackPath } from './song-downloads';
-import { videoLyricArtistHint } from '../src/video-lyrics';
+import { songDetailPath, songKey, trackPath } from './song-downloads';
+import { videoMetadataPayload } from './workbench-save-confirmation';
 import { useToast } from './toast';
 
 export async function jsonRequest<T>(url: string, signal?: AbortSignal, body?: unknown): Promise<T> {
@@ -15,7 +15,7 @@ export async function jsonRequest<T>(url: string, signal?: AbortSignal, body?: u
     ...(body !== undefined ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) }));
   return response.json() as Promise<T>;
 }
-export type WorkbenchDetail = { key: string; track: Track; result: ItemState; local?: LocalTrack; song?: SongDetail; timing?: TimingLookup; findingTiming?: boolean; lyricLookupHint?: string };
+export type WorkbenchDetail = { key: string; track: Track; result: ItemState; local?: LocalTrack; song?: SongDetail; timing?: TimingLookup; findingTiming?: boolean };
 export function rowTrack(row: WorkspaceRow): Track {
   return row.kind === 'song' ? { ...row.track, duration: row.track.duration || null, albums: row.track.album ? [row.track.album] : [] } : row.track;
 }
@@ -30,25 +30,23 @@ export function detailCacheKey(row: WorkspaceRow, version: SongSummary | undefin
 }
 
 export async function refreshLyrics(detail: WorkbenchDetail, signal: AbortSignal, source?: LyricSource,
-  searchTiming = false, searchQuery = '', onReady?: (detail: WorkbenchDetail) => void): Promise<WorkbenchDetail> {
+  searchTiming = false, onReady?: (detail: WorkbenchDetail) => void): Promise<WorkbenchDetail> {
   const { song, local } = detail;
   if (song) {
-    const lookup = song.lyricIdentity ?? song;
-    const artistHint = song.provider === 'bilibili-video' && !lookup.artist ? videoLyricArtistHint(searchQuery) : undefined;
     if (song.lyrics && (source !== 'lrclib' || song.provider === 'lrclib')) {
-      return { ...detail, lyricLookupHint: undefined, result: candidateResult({ id: Number(song.id) || -1, title: song.title,
+      return { ...detail, result: candidateResult({ id: Number(song.id) || -1, title: song.title,
         artist: song.artist, album: song.album, duration: song.duration || null, instrumental: false,
         synced: song.lyrics.kind === 'timed' ? song.lyrics.text : '', plain: song.lyrics.kind === 'plain' ? song.lyrics.text : '' }) };
     }
-    if (source === 'recording' || !lookup.title || !(lookup.artist || artistHint)) return { ...detail, lyricLookupHint: undefined, result: { status: 'missing' } };
-    onReady?.({ ...detail, result: { status: 'running' }, lyricLookupHint: artistHint });
+    if (source === 'recording' || !song.title || !song.artist || song.videoTitleUncertain) return { ...detail, result: { status: 'missing' } };
+    onReady?.({ ...detail, result: { status: 'running' } });
     try {
-      const response = await jsonRequest<{ result: ItemState; lyricArtistHint?: string }>(`${trackPath(song)}/lyrics`, signal,
-        artistHint ? { artistHint } : {});
-      return { ...detail, result: response.result, lyricLookupHint: response.lyricArtistHint };
+      const response = await jsonRequest<{ result: ItemState }>(`${trackPath(song)}/lyrics`, signal,
+        videoMetadataPayload(song));
+      return { ...detail, result: response.result };
     } catch (error) {
       signal.throwIfAborted();
-      return { ...detail, result: { status: 'error', message: failure(error).message }, lyricLookupHint: artistHint };
+      return { ...detail, result: { status: 'error', message: failure(error).message } };
     }
   }
   if (local) {
@@ -63,14 +61,14 @@ export async function refreshLyrics(detail: WorkbenchDetail, signal: AbortSignal
 }
 
 export async function fetchDetail(row: WorkspaceRow, signal: AbortSignal, version?: SongSummary, onReady?: (detail: WorkbenchDetail) => void,
-  searchTiming = false, searchQuery = '', source?: LyricSource): Promise<WorkbenchDetail> {
+  searchTiming = false, source?: LyricSource): Promise<WorkbenchDetail> {
   if (row.kind === 'song') {
-    const { track: song } = await jsonRequest<{ track: SongDetail }>(trackPath(version ?? row.track), signal);
+    const { track: song } = await jsonRequest<{ track: SongDetail }>(songDetailPath(version ?? row.track), signal);
     const track: Track = { ...song, id: songKey(song), duration: song.duration || null, albums: song.album ? [song.album] : [] };
-    return refreshLyrics({ key: row.key, track, song, result: { status: 'missing' } }, signal, source, searchTiming, searchQuery, onReady);
+    return refreshLyrics({ key: row.key, track, song, result: { status: 'missing' } }, signal, source, searchTiming, onReady);
   }
   return refreshLyrics({ key: row.key, track: row.track, result: { status: 'missing' }, ...(row.kind === 'local' ? { local: row.track } : {}) },
-    signal, source, searchTiming, searchQuery);
+    signal, source, searchTiming);
 }
 
 export function useWorkbench() {
@@ -196,7 +194,7 @@ export function useWorkbench() {
     setCatalogBusy(true);
     void jsonRequest<{ artists: Artist[] }>(`/api/catalog?q=${encodeURIComponent(term)}`, task.signal).then(async data => {
       if (task.signal.aborted) return;
-      const match = exactArtist(term, data.artists) ?? (data.artists.length === 1 ? data.artists[0] : undefined);
+      const match = exactArtist(term, data.artists);
       if (match) {
         if (includesLocal(activeSongSource.current)) void findLocal([...new Set([term, match.name, ...match.aliases])], task);
         await loadArtist(match, 0, task);
@@ -253,12 +251,12 @@ export function useWorkbench() {
     const base = current ?? { key: row.key, track: rowTrack(row), result: { status: 'pending' as const },
       ...(row.kind === 'local' ? { local: row.track } : {}) };
     setDetail(localPlain ? { ...localPlain, timing: undefined, findingTiming: true }
-      : { ...base, result: { status: 'running' }, timing: undefined, findingTiming: false, lyricLookupHint: undefined });
+      : { ...base, result: { status: 'running' }, timing: undefined, findingTiming: false });
     const refresh = current && (current.song || row.kind !== 'song');
     const searchTiming = row.kind === 'local' && lyricSource === 'lrclib';
     const request = refresh
-      ? refreshLyrics(base, task.signal, lyricSource, searchTiming, submitted)
-      : fetchDetail(row, task.signal, version, publish, searchTiming, submitted, lyricSource);
+      ? refreshLyrics(base, task.signal, lyricSource, searchTiming)
+      : fetchDetail(row, task.signal, version, publish, searchTiming, lyricSource);
     void request.then(data => {
       if (task.signal.aborted) return;
       if (data.result.status !== 'error' && data.timing?.status !== 'error') cache.current.set(cacheKey, data);
