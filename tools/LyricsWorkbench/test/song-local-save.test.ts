@@ -100,10 +100,11 @@ test('only-lyrics entries can save under the artist without creating audio, and 
   const root = await mkdtemp(join(tmpdir(), 'tinytune-only-lyrics-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   let text = '[00:01]原創 Intro';
+  let kind: 'timed' | 'plain' = 'timed';
   const intro = { ...track, title: 'Intro', provider: 'lrclib' as const, availability: 'lyrics-only' as const };
   const app = await createServer({ localLibraryRoot: root,
     lyricSongs: { status: () => ({ configured: true, bundlesEnabled: false }), search: async () => [intro],
-      detail: async () => ({ track: { ...intro, lyrics: { kind: 'timed', text } }, downloadUrl: null }),
+      detail: async () => ({ track: { ...intro, lyrics: { kind, text } }, downloadUrl: null }),
       audio: async () => assert.fail('a lyric-only item should not request audio') },
   });
   t.after(() => app.close());
@@ -116,7 +117,12 @@ test('only-lyrics entries can save under the artist without creating audio, and 
   const lyrics = '原创歌手/独立歌词/Intro.lrc';
   assert.deepEqual(saved.json(), { status: 'lyrics-saved', lyrics });
   assert.deepEqual(await readdir(join(root, '原创歌手', '独立歌词')), ['Intro.lrc']);
-  text = '[00:01]不应覆盖';
+  kind = 'plain'; text = '没有时码的纯文本歌词\n第二句歌词';
+  const rejected = await call(`http://${host}`, 'original');
+  assert.equal(rejected.statusCode, 409);
+  assert.match(rejected.json().error, /没有可用时码/);
+  assert.equal(await readFile(join(root, lyrics), 'utf8'), '[00:01]原創 Intro');
+  kind = 'timed'; text = '[00:02]不应覆盖';
   assert.deepEqual((await call(`http://${host}`)).json(), { status: 'exists', lyrics });
   assert.equal(await readFile(join(root, lyrics), 'utf8'), '[00:01]原創 Intro');
 });
@@ -142,9 +148,10 @@ test('catalog-only items save a vetted lyric without needing a local recording',
   t.after(() => rm(root, { recursive: true, force: true }));
   const intro = { id: '21111111-2222-3333-4444-555555555555', title: 'Intro', artist: track.artist, albums: [track.album], duration: 8 };
   const candidate = { id: 99, title: intro.title, artist: intro.artist, album: track.album, duration: 8, instrumental: false, synced: '[00:01]原創 Intro', plain: '' };
+  let candidates = [candidate, { ...candidate, id: 100, artist: '另一位歌手' }];
   const app = await createServer({ localLibraryRoot: root,
     sources: { artists: async () => [], recordings: async () => ({ tracks: [], total: 0, next: null }),
-      collect: async track => ({ track, result: { status: 'review', candidates: [candidate, { ...candidate, id: 100, artist: '另一位歌手' }] } }),
+      collect: async track => ({ track, result: { status: 'review', candidates } }),
     },
   });
   t.after(() => app.close());
@@ -158,6 +165,11 @@ test('catalog-only items save a vetted lyric without needing a local recording',
   assert.equal(saved.json().status, 'lyrics-saved');
   assert.equal(await readFile(join(root, saved.json().lyrics), 'utf8'), '[00:01]原创 Intro');
   assert.equal((await call(99)).json().status, 'exists');
+  candidates = [{ ...candidate, id: 101, synced: '', plain: '没有时码的歌词' }];
+  const rejected = await call(101);
+  assert.equal(rejected.statusCode, 409);
+  assert.match(rejected.json().error, /没有有效时码/);
+  assert.equal(await readFile(join(root, saved.json().lyrics), 'utf8'), '[00:01]原创 Intro');
 });
 
 test('Bilibili local save reports pending timing for both single and ambiguous cross-source lyric matches', async t => {

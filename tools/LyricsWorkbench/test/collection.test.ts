@@ -3,7 +3,7 @@ import test from 'node:test';
 import { MusicSources, RequestQueue } from '../src/providers';
 import { candidateResult, matchLyrics } from '../src/match';
 import type { LyricCandidate, Track } from '../src/types';
-import { mergeTracks, restoreCanceled } from '../src/collection';
+import { localSavePlan, mergeTracks, restoreCanceled } from '../src/collection';
 
 const track: Track = { id: 'x', title: 'Ａ Song (Live)', artist: 'A Singer', duration: 100, albums: ['Live Album'] };
 const candidate: LyricCandidate = { id: 1, title: 'a song (live)', artist: 'a  singer', album: 'live album',
@@ -21,6 +21,14 @@ test('only trusts a matching version, credit and duration; exposes conflicts', (
   assert.equal(candidateResult({ ...candidate, synced: '', plain: '纯文本' }).status, 'plain');
   assert.equal(candidateResult({ ...candidate, synced: '', instrumental: true }).status, 'instrumental');
   assert.equal(candidateResult({ ...candidate, synced: '[ar:artist]' }).status, 'missing');
+});
+
+test('local library save plans exclude plain lyrics without timing', () => {
+  const local = { ...track, file: 'A Singer/A Song.mp3', hasLyrics: false };
+  const plain = { ...candidate, synced: '', plain: '没有时码的歌词' };
+  const result = localSavePlan([{ track, result: { status: 'plain', candidate: plain } }], new Map([[track.id, local]]), new Set());
+  assert.deepEqual(result.ready, []);
+  assert.equal(result.skipped[0].reason, 'review');
 });
 
 test('LRCLIB retries a broad title-and-artist search when its structured search misses', async () => {

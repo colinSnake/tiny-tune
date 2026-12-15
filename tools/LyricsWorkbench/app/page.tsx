@@ -80,7 +80,7 @@ export default function LocalLyrics() {
   const checked = visible.filter(({ track }) => selection.has(track.id)).length;
   const focused = items.find(item => item.track.id === focus);
   const selected = items.filter(item => selection.has(item.track.id));
-  const downloadable = selected.filter(item => item.result.status === 'timed' || item.result.status === 'plain').length;
+  const downloadable = selected.filter(item => item.result.status === 'timed').length;
   const errors = (selected.length ? selected : visible).filter(item => item.result.status === 'error').map(item => item.track);
   const queryTargets = lyricQueryTargets(items, visible, selected);
   const readyToSelect = visible.filter(({ result }) => result.status === 'timed' || result.status === 'plain').map(({ track }) => track.id);

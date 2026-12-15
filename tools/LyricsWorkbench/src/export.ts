@@ -35,7 +35,7 @@ export function exportEntries(items: CollectionItem[], localFiles?: ReadonlyMap<
   const files: { name: string; text: string }[] = [];
   const tracks = items.map(({ track, result }) => {
     const text = lyricText(result);
-    const expectedKind = result.status === 'timed' || result.status === 'plain' ? result.status : undefined;
+    const expectedKind = result.status === 'timed' ? 'timed' : undefined;
     const local = localFiles?.get(track.id);
     const payload = text === null || !expectedKind ? undefined : prepareLyricPayload(text, local?.duration ?? track.duration, lyricScript, expectedKind);
     let file = null;
@@ -52,12 +52,13 @@ export function exportEntries(items: CollectionItem[], localFiles?: ReadonlyMap<
       used.add(file.normalize('NFC').toLowerCase());
       files.push({ name: file, text: payload.text });
     }
+    const plain = result.status === 'plain';
     return {
       id: track.id, title: track.title, artist: track.artist, albums: track.albums, duration: track.duration,
-      status: expectedKind && !payload ? 'review' : result.status, file,
+      status: plain || expectedKind && !payload ? 'review' : result.status, file,
       ...(payload?.residualGlyphs ? { residualGlyphs: payload.residualGlyphs } : {}),
       lyricSource: 'candidate' in result ? { provider: result.candidate.id < 0 ? 'demo' : 'LRCLIB', id: result.candidate.id } : null,
-      error: result.status === 'error' ? result.message : expectedKind && !payload ? '歌词质量或时码未通过录音校验' : null,
+      error: result.status === 'error' ? result.message : plain ? '歌词没有有效时码，无法导出为可联动 LRC' : expectedKind && !payload ? '歌词质量或时码未通过录音校验' : null,
     };
   });
   return { files, manifest: { version: 1, catalog: items.length && items.every(({ track }) => track.id.startsWith('demo-')) ? 'demo' : localFiles && items.some(item => localFiles.has(item.track.id)) ? 'local + MusicBrainz' : 'MusicBrainz', tracks } };

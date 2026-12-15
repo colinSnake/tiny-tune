@@ -89,15 +89,14 @@ test('搜索、试听详情、同版本歌词和完整 MP3 ZIP 都绑定曲目 I
   assert.equal(state.mediaRequests, 1);
 });
 
-test('纯文本原样打包；下载前重新验证许可、歌词以及录音 ID', async t => {
+test('纯文本仅供预览且不能打包为联动歌词；下载前重新验证许可、歌词以及录音 ID', async t => {
   const { state, app } = setup(t);
   const server = await app();
   state.row.lyrics = '纯文本\r\n第二行';
   const plain = await server.inject({ method: 'POST', url: downloadPath });
-  assert.equal(plain.statusCode, 200, plain.body.slice(0, 300));
-  const zip = await JSZip.loadAsync(plain.rawPayload);
-  const lrc = Object.keys(zip.files).find(name => name.endsWith('.lrc'))!;
-  assert.equal(await zip.file(lrc)!.async('string'), '纯文本\r\n第二行');
+  assert.equal(plain.statusCode, 409);
+  assert.match(plain.json().error, /没有有效时码/);
+  assert.equal(state.mediaRequests, 0, 'reject the untimed lyric before downloading audio');
   state.row.audiodownload_allowed = false;
   assert.equal((await server.inject(detailPath)).json().track.availability, 'stream-only');
   assert.equal((await server.inject({ method: 'POST', url: downloadPath })).statusCode, 409);
@@ -110,7 +109,7 @@ test('纯文本原样打包；下载前重新验证许可、歌词以及录音 I
   assert.equal((await server.inject({ method: 'POST', url: downloadPath })).statusCode, 409);
   state.row.id = '43';
   assert.equal((await server.inject(detailPath)).statusCode, 404);
-  assert.equal(state.mediaRequests, 1);
+  assert.equal(state.mediaRequests, 0);
 });
 
 test('缺配置和未批准打包不冒充无结果或可下载', async t => {
@@ -163,15 +162,15 @@ test('超时会取消音频请求并且不返回残包', async t => {
 });
 
 test('作者授权目录无需 Jamendo 凭据，可下载整曲；不接受静默替换的歌词或音频', async t => {
-  const lyricText = '<lyrics>我自己写的测试歌词\n下一句</lyrics>';
-  let currentLyrics = lyricText;
+  const lyricText = '[00:00.10]我自己写的测试歌词\n[00:02.20]下一句';
+  let currentLyrics = `<lyrics>${lyricText}</lyrics>`;
   let currentAudio = audio;
   const catalog = new PublishedCatalog([{
     id: '123', title: '自制原声', artist: '测试作者', album: '自制专辑', duration: 3,
     sourceUrl: 'https://www.jonathancoulton.com/', licenseUrl: 'https://creativecommons.org/licenses/by-nc/3.0/',
     rightsUrl: 'https://www.jonathancoulton.com/faq/', lyricSourceUrl: 'https://joco.wiki.gg/wiki/Test',
     audioUrl: 'https://www.jonathancoulton.com/test.mp3', lyricsUrl: 'https://joco.wiki.gg/api.php?revids=1',
-    audioHash: hash(audio), lyricHash: hash(lyricText),
+    audioHash: hash(audio), lyricHash: hash(currentLyrics),
   }], async input => String(input).includes('revids=1') ? Response.json({ query: { pages: [{ revisions: [{ slots: { main: { content: currentLyrics } } }] }] } }) :
     new Response(new Uint8Array(currentAudio), { headers: { 'content-type': 'audio/mpeg' } }));
   const server = await createServer({ songs: new JamendoCatalog({}), publishedSongs: catalog });
@@ -189,10 +188,10 @@ test('作者授权目录无需 Jamendo 凭据，可下载整曲；不接受静�
   const manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
   assert.equal(manifest.source.rights, 'https://www.jonathancoulton.com/faq/');
   assert.equal(manifest.lyrics.source, 'https://joco.wiki.gg/wiki/Test');
-  assert.equal(await zip.file(manifest.lyrics.file)!.async('string'), '我自己写的测试歌词\n下一句');
+  assert.equal(await zip.file(manifest.lyrics.file)!.async('string'), lyricText);
   currentLyrics = '<lyrics>不是这首</lyrics>';
   assert.equal((await server.inject({ method: 'POST', url })).statusCode, 409);
-  currentLyrics = lyricText;
+  currentLyrics = `<lyrics>${lyricText}</lyrics>`;
   currentAudio = Buffer.from(audio);
   currentAudio[20] ^= 1;
   assert.equal((await server.inject({ method: 'POST', url })).statusCode, 502);
@@ -200,8 +199,8 @@ test('作者授权目录无需 Jamendo 凭据，可下载整曲；不接受静�
 
 
 test('作者曲库按发行 ID 关联多个版本，简繁别名可搜，不跨版本打包歌词', async t => {
-  const expected = Buffer.from('\uFEFF試唱原聲\r\n  第二句\r\n');
-  const alternative = Buffer.from('混音版第一句\n');
+  const expected = Buffer.from('\uFEFF[00:00.10]試唱原聲\r\n[00:02.20]第二句\r\n');
+  const alternative = Buffer.from('[00:00.10]混音版第一句\n[00:02.20]混音版最后一句\n');
   const license = 'https://creativecommons.org/licenses/by-nc-sa/2.0/tw/';
   const url = 'https://example.com/album';
   const initial = { id: '321', title: '測試曲', artist: '測試歌手', album: '同一專輯', releaseId: 'test-release', duration: 3,
@@ -233,13 +232,13 @@ test('作者曲库按发行 ID 关联多个版本，简繁别名可搜，不跨�
   const manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
   assert.equal(manifest.source.license, license);
   assert.equal(manifest.lyrics.source, `${url}/original.txt`);
-  assert.equal(manifest.lyrics.kind, 'plain');
-  assert.equal(await zip.file(manifest.lyrics.file)!.async('string'), '\uFEFF试唱原声\r\n  第二句\r\n');
+  assert.equal(manifest.lyrics.kind, 'timed');
+  assert.equal(await zip.file(manifest.lyrics.file)!.async('string'), '\uFEFF[00:00.10]试唱原声\r\n[00:02.20]第二句\r\n');
   assert.deepEqual(await zip.file(manifest.audio.file)!.async('nodebuffer'), audio);
   assert.deepEqual(requested, ['original.txt', 'original.mp3']);
   const original = await download('321', 'original');
   assert.equal(original.statusCode, 200);
-  assert.equal(await (await JSZip.loadAsync(original.rawPayload)).file(manifest.lyrics.file)!.async('string'), '\uFEFF試唱原聲\r\n  第二句\r\n');
+  assert.equal(await (await JSZip.loadAsync(original.rawPayload)).file(manifest.lyrics.file)!.async('string'), '\uFEFF[00:00.10]試唱原聲\r\n[00:02.20]第二句\r\n');
   assert.equal((await download('322')).statusCode, 200);
   assert.deepEqual(requested.slice(-2), ['remix.txt', 'remix.mp3']);
   const batch = await prepareSongBatch(await query('测试歌手'), new AbortController().signal, () => {}, async (path, init) => {
@@ -252,8 +251,8 @@ test('作者曲库按发行 ID 关联多个版本，简繁别名可搜，不跨�
   const batchManifest = JSON.parse(await archive.file('manifest.json')!.async('string'));
   assert.deepEqual(batchManifest.tracks.map((entry: { audio: { file: string } }) => entry.audio.file),
     ['測試歌手/同一專輯/測試歌手 - 測試曲.mp3', '測試歌手/同一專輯/測試歌手 - 測試曲 Remix.mp3']);
-  assert.equal(await archive.file(batchManifest.tracks[0].lyrics.file)!.async('string'), '\uFEFF試唱原聲\r\n  第二句\r\n');
-  assert.equal(await archive.file(batchManifest.tracks[1].lyrics.file)!.async('string'), '混音版第一句\n');
+  assert.equal(await archive.file(batchManifest.tracks[0].lyrics.file)!.async('string'), '\uFEFF[00:00.10]試唱原聲\r\n[00:02.20]第二句\r\n');
+  assert.equal(await archive.file(batchManifest.tracks[1].lyrics.file)!.async('string'), '[00:00.10]混音版第一句\n[00:02.20]混音版最后一句\n');
   assert.equal(batchManifest.tracks[1].source.license, license);
   wrong = true;
   assert.equal((await download('322')).statusCode, 409);

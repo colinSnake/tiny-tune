@@ -21,6 +21,12 @@ test('source preview starts collapsed and lyric search remains visible in its ow
   assert.match(html, /正在查找歌词/);
 });
 
+test('an explicit timed-lyric action can appear beside the lyric source controls', () => {
+  const action = createElement('button', { type: 'button' }, '保存带时码歌词');
+  const html = renderToStaticMarkup(createElement(WorkbenchPlayer, { detail, result: detail.result, lyricActions: action }));
+  assert.match(html, /保存带时码歌词/);
+});
+
 test('video preview separates a trusted song heading, original source title, credits and stanzas', () => {
   const title = '《告白气球》周杰伦丨百万级录音棚试听丨【Hi-Res无损】';
   const identified: WorkbenchDetail = { ...detail, track: { ...detail.track, title: '告白气球', artist: '周杰伦' }, song: { ...detail.song!, title: '告白气球', artist: '周杰伦', videoSourceTitle: title } };

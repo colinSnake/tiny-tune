@@ -113,7 +113,7 @@ async function currentZip(item: SongSummary, path: string, line: string, sourceI
   zip.file(`${path}.lrc`, line);
   zip.file('manifest.json', JSON.stringify({ version: 2, title: item.title, artist: item.artist, album: item.album,
     releaseId: item.releaseId, source: { provider: item.provider, id: sourceId, license: '逐曲许可' },
-    audio: { file: `${path}.mp3`, format: 'mp3' }, lyrics: { file: `${path}.lrc`, kind: 'plain' } }));
+    audio: { file: `${path}.mp3`, format: 'mp3' }, lyrics: { file: `${path}.lrc`, kind: 'timed' } }));
   return reply(await zip.generateAsync({ type: 'arraybuffer' }), 'application/zip');
 }
 
@@ -123,7 +123,7 @@ test('同一发行合并目录；同名录音及消毒后重名的发行不会�
     { ...bundle, id: '16', album: '现/场', releaseId: 'live-02' }];
   const { archive } = await prepareSongBatch(editions, signal, () => {}, async url => {
     const item = editions.find(t => url.includes(`/${t.id}/`))!;
-    return currentZip(item, `夜班/现 场/${item.id === '13' ? 'COLÉ' : 'Colé'}`, `歌词-${item.id}`);
+    return currentZip(item, `夜班/现 场/${item.id === '13' ? 'COLÉ' : 'Colé'}`, `[00:10.00]歌词-${item.id}`);
   });
   const zip = await JSZip.loadAsync(await archive!.arrayBuffer(), { checkCRC32: true });
   const { tracks } = JSON.parse(await zip.file('manifest.json')!.async('string'));
@@ -138,7 +138,7 @@ test('同一发行合并目录；同名录音及消毒后重名的发行不会�
   for (const [i, item] of editions.entries()) {
     const entry = tracks[i];
     assert.equal(entry.lyrics.file, entry.audio.file.replace(/\.mp3$/, '.lrc'));
-    assert.equal(await zip.file(entry.lyrics.file)!.async('string'), `歌词-${item.id}`);
+    assert.equal(await zip.file(entry.lyrics.file)!.async('string'), `[00:10.00]歌词-${item.id}`);
     assert.equal(entry.source.id, item.id);
   }
 });
@@ -161,6 +161,20 @@ test('保留根清单文件名；不同来源的同名发行不合并，投稿�
 
 test('single and batch ZIP refuse an LRC whose claimed kind hides invalid or missing timecodes', async () => {
   const request = async () => currentZip(bundle, '夜班/歌曲', '[00:01]开头\n没有时码的正文');
+  await assert.rejects(fetchSongFile(bundle, signal, request), /歌词/);
+  const result = await prepareSongBatch([bundle], signal, () => {}, request);
+  assert.equal(result.archive, null);
+  assert.deepEqual(result.remaining, [bundle]);
+});
+
+test('single and batch ZIP refuse un-timed lyrics even when the manifest declares plain text', async () => {
+  const zip = new JSZip();
+  zip.file('夜班/歌曲.mp3', mp3);
+  zip.file('夜班/歌曲.lrc', '这是一段纯文本歌词');
+  zip.file('manifest.json', JSON.stringify({ version: 2, title: bundle.title, artist: bundle.artist, album: bundle.album,
+    releaseId: bundle.releaseId, source: { provider: bundle.provider, id: bundle.id },
+    audio: { file: '夜班/歌曲.mp3', format: 'mp3' }, lyrics: { file: '夜班/歌曲.lrc', kind: 'plain' } }));
+  const request = async () => reply(await zip.generateAsync({ type: 'arraybuffer' }), 'application/zip');
   await assert.rejects(fetchSongFile(bundle, signal, request), /歌词/);
   const result = await prepareSongBatch([bundle], signal, () => {}, request);
   assert.equal(result.archive, null);

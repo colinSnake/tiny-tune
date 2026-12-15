@@ -53,8 +53,8 @@ function RequestNote({ error, onRetry, retryLabel = '重试', retryDisabled = fa
   </div>;
 }
 
-function DownloadNote({ job, onCancel, onRetry }: { job: DownloadState; onCancel: () => void; onRetry: () => void }) {
-  if (job.state === 'failed') return <RequestNote error={{ ...job.error, message: `「${job.item.title}」：${job.error.message}` }} retryLabel="重试下载" onRetry={onRetry} />;
+function DownloadNote({ job, onCancel, onRetry, retryDisabled = false }: { job: DownloadState; onCancel: () => void; onRetry: () => void; retryDisabled?: boolean }) {
+  if (job.state === 'failed') return <RequestNote error={{ ...job.error, message: `「${job.item.title}」：${job.error.message}` }} retryLabel="重试下载" onRetry={onRetry} retryDisabled={retryDisabled} />;
   return <div className="song-download-note"><p role="status">
     {job.state === 'pending' ? <><span className="search-spinner" aria-hidden="true" /> 正在准备「{job.item.title}」的{job.item.availability === 'audio-only' ? 'MP3' : '下载包'}</>
       : <><Icon name="download" size={16} /> 已发起「{job.item.title}」的下载。{job.item.availability === 'audio-only' ? '单首 MP3，不含歌词。' : '解压后请将 MP3 与同名 LRC 放在一起。'}{job.note}</>}
@@ -171,7 +171,8 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
   const tracks = useMemo(() => rankSongs(sourceResults.flatMap(source => source.state === 'done' ? source.tracks : [])
     .map(item => availability[songKey(item)] ? { ...item, availability: availability[songKey(item)] } : item), submitted),
   [sourceResults, submitted, availability]);
-  const downloadable = tracks.filter(canDownload);
+  const hasUntimedLyrics = (item: SongSummary) => !!track && songKey(track) === songKey(item) && track.lyrics?.kind === 'plain';
+  const downloadable = tracks.filter(item => canDownload(item) && !hasUntimedLyrics(item));
   const ready = downloadable.length;
   const batchItems = downloadable.filter(item => batchKeys.has(songKey(item)));
   const batchBusy = batch?.state === 'pending';
@@ -259,7 +260,7 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
   }
 
   async function saveTrack(item: SongSummary, from: DownloadState['from']) {
-    if (!canDownload(item) || downloadRequest.current) return;
+    if (!canDownload(item) || hasUntimedLyrics(item) || downloadRequest.current) return;
     if (job?.state === 'failed' && songKey(job.item) === songKey(item) && (job.error.retryAt ?? 0) > Date.now()) return;
     searchInteracted.current = true;
     const request = new AbortController();
@@ -324,7 +325,7 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
     }
   }
 
-  const downloadDisabled = (item: SongSummary) => downloading ||
+  const downloadDisabled = (item: SongSummary) => downloading || hasUntimedLyrics(item) ||
     (job?.state === 'failed' && songKey(job.item) === songKey(item));
   const batchFeedback = batch?.state === 'pending'
     ? <div className="song-download-note"><p role="status"><span className="search-spinner" aria-hidden="true" />
@@ -334,7 +335,8 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
       ? <RequestNote error={{ ...batch.error, message: `${batch.count ? `已打包 ${batch.count} 首，` : ''}还有 ${batch.remaining} 首未完成。${batch.error.message}${batch.note ?? ''}` }}
         onRetry={() => void saveBatch(batchItems)} retryLabel="下载剩余歌曲" retryDisabled={downloading || !batchItems.length} />
       : <div className="song-download-note"><p role="status">已发起 {batch.count} 首歌曲的 ZIP 下载，可试听其中的音频。{batch.note}</p></div> : null;
-  const downloadFeedback = job && <DownloadNote job={job} onCancel={cancelDownload} onRetry={() => void saveTrack(job.item, job.from)} />;
+  const downloadFeedback = job && <DownloadNote job={job} onCancel={cancelDownload} onRetry={() => void saveTrack(job.item, job.from)}
+    retryDisabled={hasUntimedLyrics(job.item)} />;
 
   return <>
     <audio className="song-preview-audio" ref={playback.element} onPlay={playback.sync} onPause={playback.sync} onEnded={playback.sync} hidden />
@@ -391,9 +393,11 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
                   : onlyLyrics ? '目前只找到歌词，没有可下载的同版本音频。' : '已返回的结果中暂无可下载的整曲。'}
           </div>}
           {tracks.length > 0 ? <ul className="song-track-list">
-            {tracks.map((item, i) => <li className="song-result-row" key={songKey(item)}>
+            {tracks.map((item, i) => {
+              const untimed = hasUntimedLyrics(item);
+              return <li className="song-result-row" key={songKey(item)}>
               {batchMode && <div className="song-row-check">{canDownload(item) && <input type="checkbox" aria-label={`选择《${item.title}》（${item.album || sourceName(item)}）`}
-                checked={batchKeys.has(songKey(item))} disabled={downloading} onChange={event => checkTrack(item, event.target.checked)} />}</div>}
+                checked={batchKeys.has(songKey(item)) && !untimed} disabled={downloading || untimed} onChange={event => checkTrack(item, event.target.checked)} />}</div>}
               <button className="song-row" type="button"
               aria-pressed={selected !== null && songKey(selected) === songKey(item)} onClick={() => void select(item)}>
               <span className="song-row-number">{String(i + 1).padStart(2, '0')}</span>
@@ -401,10 +405,12 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
               <time>{formatTime(item.duration)}</time>{item.availability !== 'ready' && <span className={`song-state ${item.availability}`}>{availabilityLabel(item)}</span>}
             </button>{(canDownload(item) || playback.available.has(songKey(item))) && <div className="song-row-actions">
               {canDownload(item) && <button type="button" className="button ghost song-row-download"
-                aria-label={`下载《${item.title}》${item.availability === 'audio-only' ? 'MP3' : '整曲和歌词'}（${[item.artist, item.album || sourceName(item)].filter(Boolean).join(' · ')}）`}
-                disabled={downloadDisabled(item)} onClick={() => void saveTrack(item, 'results')}>{item.availability === 'audio-only' ? '下载' : '下载 ZIP'}</button>}
+                aria-label={untimed ? `《${item.title}》歌词没有时码，不能下载歌词 ZIP` : `下载《${item.title}》${item.availability === 'audio-only' ? 'MP3' : '整曲和歌词'}（${[item.artist, item.album || sourceName(item)].filter(Boolean).join(' · ')}）`}
+                title={untimed ? '歌词没有有效时码，不能保存为可联动歌词' : undefined}
+                disabled={downloadDisabled(item)} onClick={() => void saveTrack(item, 'results')}>{untimed ? '无时码' : item.availability === 'audio-only' ? '下载' : '下载 ZIP'}</button>}
               <PreviewButton item={item} playback={playback} />
-            </div>}</li>)}
+            </div>}</li>;
+            })}
           </ul> : searching ? <LoadingRows label={`正在查找「${submitted}」的录音和歌词…`} />
             : <div className="empty song-empty"><span className="empty-icon"><Icon name="search" size={23} /></span>
               <strong>{!submitted ? '先搜索歌名或歌手' : failed.length || catalogError ? '暂未找到结果' : '没有找到匹配的歌曲或歌词'}</strong>
@@ -428,9 +434,9 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
                 </div>
                 <TrackPlayer key={songKey(track)} track={track} localPlaying={!!playback.playing} onPreview={playback.pause}>
                   <div className="song-download-actions">
-                    {track.availability === 'ready' ? <>
+                    {track.availability === 'ready' ? track.lyrics?.kind === 'plain' ? <p>当前歌词没有时码，不能保存为可联动歌词。</p> : <>
                       <button type="button" className="button primary" disabled={downloadDisabled(track)} onClick={() => void saveTrack(track, 'detail')}>
-                        <Icon name="download" /> {track.lyrics?.kind === 'plain' ? '下载整曲＋纯文本歌词' : '下载整曲＋歌词'}
+                        <Icon name="download" /> 下载整曲＋歌词
                       </button><small>ZIP 文件</small>
                     </> : track.availability === 'audio-only' ? <>
                       <button type="button" className="button primary" disabled={downloadDisabled(track)} onClick={() => void saveTrack(track, 'detail')}>

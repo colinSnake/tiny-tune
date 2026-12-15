@@ -4,10 +4,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import JSZip from 'jszip';
 import { BilibiliCatalog, BilibiliMedia, bilibiliReleases } from '../src/bilibili-songs';
 import { createServer } from '../src/server';
-import { JamendoCatalog } from '../src/songs';
+import { JamendoCatalog, SongError } from '../src/songs';
 import type { SongSummary } from '../src/song-types';
 
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -50,14 +49,14 @@ async function setup(t: TestContext, change: { badProject?: boolean; badAudio?: 
   const bilibiliSongs = new BilibiliCatalog({ entries: [release], commands: change.missingTools ? false : { ytDlp, ffmpeg }, request });
   const app = await createServer({ songs: new JamendoCatalog({}), bilibiliSongs });
   t.after(() => app.close());
-  return app;
+  return { app, bilibiliSongs };
 }
 
 const detailPath = `/api/songs/bilibili/${id}`;
 const downloadPath = `${detailPath}/download`;
 
-test('B 站录音可用歌名或歌手找到，从列表直打包该版本的 MP3 和工程歌词', async t => {
-  const server = await setup(t);
+test('B 站纯文本工程歌词可预览，但不能打包成播放联动 LRC', async t => {
+  const { app: server } = await setup(t);
   assert.deepEqual((await server.inject('/api/songs/status')).json().sources, ['bilibili']);
   for (const query of ['自由软件之歌', 'Diamochang']) {
     const search = await server.inject(`/api/songs?source=bilibili&q=${encodeURIComponent(query)}`);
@@ -72,30 +71,29 @@ test('B 站录音可用歌名或歌手找到，从列表直打包该版本的 MP
 
   // A client-supplied URL never becomes a subprocess argument or changes the recording.
   const reply = await server.inject({ method: 'POST', url: downloadPath, payload: { url: 'http://127.0.0.1/' } });
-  assert.equal(reply.statusCode, 200, reply.body.slice(0, 300));
-  const zip = await JSZip.loadAsync(reply.rawPayload, { checkCRC32: true });
-  const mp3 = Object.keys(zip.files).find(file => file.endsWith('.mp3'))!;
-  assert.deepEqual(await zip.file(mp3)!.async('nodebuffer'), audio);
-  assert.equal(await zip.file(mp3.replace(/\.mp3$/, '.lrc'))!.async('string'), '甲 乙\n丙');
-  const manifest = JSON.parse(await zip.file('manifest.json')!.async('string'));
-  assert.equal(manifest.source.url, source);
-  assert.equal(manifest.source.license, 'https://creativecommons.org/licenses/by-sa/4.0/');
-  assert.match(manifest.source.credits, /Diamochang/);
-  assert.match(manifest.lyrics.source, /free-software-song-openutau\/blob\//);
+  assert.equal(reply.statusCode, 409);
+  assert.match(reply.json().error, /没有有效时码/);
   assert.equal((await server.inject({ method: 'POST', url: '/api/songs/bilibili/42/download' })).statusCode, 404);
 });
 
-test('B 站未安装工具或来源版本变化时不返回坏 ZIP', async t => {
-  const disabled = await setup(t, { missingTools: true });
+test('B 站音频校验仍验证工具、工程版本、音轨摘要和实际时长', async t => {
+  const { app: disabled, bilibiliSongs: unavailable } = await setup(t, { missingTools: true });
   assert.deepEqual((await disabled.inject('/api/songs/status')).json().sources, []);
-  assert.equal((await disabled.inject({ method: 'POST', url: downloadPath })).statusCode, 503);
+  await assert.rejects(unavailable.detail(id, new AbortController().signal),
+    (error: unknown) => error instanceof SongError && error.status === 503);
+
+  const { bilibiliSongs: changedProject } = await setup(t, { badProject: true });
+  await assert.rejects(changedProject.detail(id, new AbortController().signal),
+    (error: unknown) => error instanceof SongError && error.status === 409 && /歌词工程版本/.test(error.message));
+
   for (const [change, status, message] of [
-    [{ badProject: true }, 409, /歌词工程版本/], [{ badAudio: true }, 409, /音轨版本/], [{ shortMp3: true }, 502, /时长/],
+    [{ badAudio: true }, 409, /音轨版本/], [{ shortMp3: true }, 502, /时长/],
   ] as const) {
-    const server = await setup(t, change);
-    const response = await server.inject({ method: 'POST', url: downloadPath });
-    assert.equal(response.statusCode, status, response.body);
-    assert.match(response.json().error, message);
+    const { bilibiliSongs } = await setup(t, change);
+    const signal = new AbortController().signal;
+    const record = await bilibiliSongs.detail(id, signal);
+    await assert.rejects(bilibiliSongs.audio(record, signal),
+      (error: unknown) => error instanceof SongError && error.status === status && message.test(error.message));
   }
 });
 

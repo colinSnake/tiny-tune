@@ -31,11 +31,13 @@ test('exports only confirmed items, avoids collisions and includes a manifest', 
     { track: { ...track, id: 'c' }, result: { status: 'review', candidates: [candidate] } },
   ];
   const data = exportEntries(items);
-  assert.equal(data.files.length, 2);
-  assert.equal(new Set(data.files.map(file => file.name)).size, 2);
+  assert.equal(data.files.length, 1);
+  assert.equal(new Set(data.files.map(file => file.name)).size, 1);
   assert.ok(data.files.every(file => !/[\\/]/.test(file.name) && !file.name.startsWith('.')));
+  assert.equal(data.manifest.tracks[1].status, 'review');
+  assert.equal(data.manifest.tracks[1].file, null);
+  assert.match(data.manifest.tracks[1].error ?? '', /没有有效时码/);
   assert.equal(data.manifest.tracks[2].file, null);
-  assert.equal(data.files[1].text, '纯文本');
   assert.equal(lrcFilename('01 曲.Live.flac', true), '01 曲.Live.lrc');
   assert.equal(lrcFilename('01  曲.Live.flac', true), '01  曲.Live.lrc');
   assert.equal(lrcFilename('CON.flac', true), '_CON.lrc');
@@ -55,7 +57,8 @@ test('lyrics export changes only the body, and original mode leaves the text int
   const data = exportEntries(items);
   assert.equal(data.files[0].name, '測試曲.lrc');
   assert.equal(data.files[0].text, simplified);
-  assert.equal(data.files[1].text, '繁体中文\nKeep English');
+  assert.equal(data.files.length, 1);
+  assert.equal(data.manifest.tracks[1].status, 'review');
   assert.deepEqual(parseLrc(data.files[0].text).cues.map(cue => [cue.ms, !!cue.lines.length]),
     parseLrc(synced).cues.map(cue => [cue.ms, !!cue.lines.length]));
   const zip = await JSZip.loadAsync(await createArchive(data));

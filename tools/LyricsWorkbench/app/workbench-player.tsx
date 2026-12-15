@@ -9,7 +9,7 @@ import { Icon } from './ui';
 import { useToast } from './toast';
 import { plainLyricReading, workbenchSongLabel } from './workbench-reading';
 
-type PlayerProps = { detail: WorkbenchDetail; result: ItemState; lyricScript?: LyricScript; audioFile?: Blob; autoPlay?: boolean; playRequest?: number; onPlaybackChange?: (playing: boolean) => void; lyricStatus?: ReactNode; lyricSourceControl?: ReactNode; lyricSource?: 'recording' | 'lrclib'; lyricOptions?: ReactNode; onRetry?: () => void; retryLabel?: string };
+type PlayerProps = { detail: WorkbenchDetail; result: ItemState; lyricScript?: LyricScript; audioFile?: Blob; autoPlay?: boolean; playRequest?: number; onPlaybackChange?: (playing: boolean) => void; lyricStatus?: ReactNode; lyricSourceControl?: ReactNode; lyricSource?: 'recording' | 'lrclib'; lyricOptions?: ReactNode; lyricActions?: ReactNode; onRetry?: () => void; retryLabel?: string };
 function PlayerStandby({ message, onOpen }: { message: string; onOpen?: () => void }) {
   const content = <><span className="wb-stage-mark"><Icon name={onOpen ? 'play' : 'headphones'} size={25} /></span><span>{message}</span></>;
   return onOpen ? <button type="button" className="wb-stage-placeholder wb-stage-open" onClick={onOpen}>{content}</button>
@@ -30,7 +30,7 @@ export function WorkbenchPlayerWaiting({ searching, submitted, lyricSourceContro
   </div>;
 }
 
-export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScript, audioFile, autoPlay, playRequest, onPlaybackChange, lyricStatus, lyricSourceControl, lyricOptions, onRetry, retryLabel = '重新查词', lyricSource }: PlayerProps) {
+export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScript, audioFile, autoPlay, playRequest, onPlaybackChange, lyricStatus, lyricSourceControl, lyricOptions, lyricActions, onRetry, retryLabel = '重新查词', lyricSource }: PlayerProps) {
   const notify = useToast();
   const [blobUrl, setBlobUrl] = useState<string>();
   useEffect(() => {
@@ -159,6 +159,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
           {lyricSourceControl}
           {!follow && canSync && <button className="text-button" type="button" onClick={() => setFollow(true)}>回到当前句</button>}
           {onRetry && <button className="text-button" type="button" onClick={onRetry}>{retryLabel}</button>}
+          {lyricActions}
         </div>
       </div>
       {lyricOptions}

@@ -231,6 +231,7 @@ export async function songZip(catalog: SongCatalog, id: string, signal: AbortSig
   const record = await catalog.detail(id, signal);
   const { track } = record;
   if (track.availability !== 'ready' || !track.lyrics) throw new SongError(songAvailability[track.availability], 409);
+  if (track.lyrics.kind !== 'timed') throw new SongError('这份歌词没有有效时码，无法打包为可联动歌词。', 409);
   if (track.lyrics.text.length > maxLyrics) throw new SongError('歌词超过打包体积上限。', 409);
   const payload = prepareLyricPayload(track.lyrics.text, track.duration, lyricScript, track.lyrics.kind, 0.5);
   if (!payload) throw new SongError('歌词质量或时码未通过校验，请重新选择同版本歌词。', 409);

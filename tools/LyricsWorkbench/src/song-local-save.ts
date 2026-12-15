@@ -229,9 +229,9 @@ export async function saveSongLocally(root: string, track: SongDetail, source: B
 }
 
 export async function saveLyricsLocally(root: string, track: { title: string; artist: string; duration?: number | null }, text: string, version?: string,
-  lyricScript: LyricScript = defaultLyricScript, expectedKind?: 'timed' | 'plain'): Promise<SongLocalSaveResult> {
-  const payload = Buffer.byteLength(text) <= maxLyricsBytes ? prepareLyricPayload(text, track.duration, lyricScript, expectedKind) : undefined;
-  if (!track.artist.trim() || !track.title.trim() || !payload) throw new SongError('歌词质量或时码未通过校验，未保存。', 409);
+  lyricScript: LyricScript = defaultLyricScript): Promise<SongLocalSaveResult> {
+  const payload = Buffer.byteLength(text) <= maxLyricsBytes ? prepareLyricPayload(text, track.duration, lyricScript, 'timed') : undefined;
+  if (!track.artist.trim() || !track.title.trim() || !payload) throw new SongError('歌词没有有效时码或未通过质量校验，未保存。', 409);
   const base = await realpath(resolve(root));
   const folders = [artistFolder(track.artist), '独立歌词'];
   const directory = (await openDirectory(base, folders, true))!;

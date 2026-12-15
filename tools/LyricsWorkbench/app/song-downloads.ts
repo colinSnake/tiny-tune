@@ -91,7 +91,7 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
     const lyrics = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(lyricBytes);
     const kind = validatedLyricKind(lyrics, release.duration);
     // Older bundles did not declare a kind. Current ones must not mislabel timing.
-    if (!kind || version === 2 && lyricInfo.kind !== kind) throw new RequestFailure('下载包中的歌词或时码未通过校验。');
+    if (kind !== 'timed' || version === 2 && lyricInfo.kind !== kind) throw new RequestFailure('下载包中的歌词或时码未通过校验。');
     return { name: `${stem}.zip`, file, audio: new Blob([bytes], { type: 'audio/mpeg' }), bundle: { stem: bundleStem, lyrics, release, source, audioInfo, lyricInfo } };
   } catch (error) {
     signal.throwIfAborted();

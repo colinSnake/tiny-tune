@@ -1,6 +1,6 @@
 import { normalize } from './match';
 import type { Artist, CollectionItem, ItemState, Track } from './types';
-import { fitsLocalRecording, type LocalLyricChoice, type LocalTrack } from './local-library-types';
+import { fitsTimedLyrics, type LocalLyricChoice, type LocalTrack } from './local-library-types';
 
 export function exactArtist(query: string, candidates: Artist[]) {
   const name = normalize(query);
@@ -33,7 +33,7 @@ export function localSavePlan(items: CollectionItem[], local: ReadonlyMap<string
     const file = local.get(track.id);
     if (!file) skipped.push({ track, reason: 'not-local' });
     else if (file.hasLyrics) skipped.push({ track, reason: 'exists' });
-    else if ((result.status !== 'timed' && result.status !== 'plain') || !fitsLocalRecording(file, result.candidate)) skipped.push({ track, reason: 'review' });
+    else if (result.status !== 'timed' || !fitsTimedLyrics(file, result.candidate)) skipped.push({ track, reason: 'review' });
     else ready.push({ track: file, choice: { id: track.id, candidateId: result.candidate.id, confirmed: confirmed.has(track.id) } });
   }
   return { ready, skipped };

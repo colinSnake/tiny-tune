@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { createArchive, exportEntries } from '../src/export';
+import { createArchive, exportEntries, lyricText } from '../src/export';
 import { activeIndex, parseLrc } from '../src/lrc';
 import { prepareLyricPayload } from '../src/lyric-payload';
 import { lyricCandidateIssue, lyricQualityIssue } from '../src/lyric-quality';
@@ -76,20 +76,23 @@ test('a spaced repeat tag is both validated and rendered as a separate cue', () 
   assert.equal(lyricQualityIssue(annotated, 8), 'phonetic');
 });
 
-test('plain candidates preserve metadata, BOM, whitespace, and CRLF through selection and ZIP export', async () => {
+test('plain candidates remain readable but are not exported as playback LRC files', async () => {
   const plain = '\uFEFF[ti:測試歌名]\r\n[by:測試者]\r\n  繁體的第一行\r\n繁體的第二行  \r\n';
   const raw = { ...candidate, plain };
   const result = matchLyrics(track, [raw, { ...raw, id: 124, plain: '繁體的第一行\n繁體的第二行' }]);
   assert.equal(result.status, 'plain', 'formatting differences alone do not require a version choice');
   assert.equal(plainCandidate(raw).plain, plain);
+  assert.equal(lyricText(result), plain);
   const video = matchVideoLyrics(track, [raw, { ...raw, id: 124, plain: '繁體的第一行\n繁體的第二行' }]);
   assert.equal(video.status, 'plain');
   if (video.status === 'plain') assert.equal(video.candidate.plain, plain);
   const data = exportEntries([{ track, result }], undefined, 'original');
-  assert.equal(data.files[0].text, plain);
+  assert.deepEqual(data.files, []);
+  assert.equal(data.manifest.tracks[0].status, 'review');
+  assert.match(data.manifest.tracks[0].error ?? '', /没有有效时码/);
   const zip = await JSZip.loadAsync(await createArchive(data));
-  assert.deepEqual(await zip.file(data.files[0].name)?.async('uint8array'), new TextEncoder().encode(plain));
-  assert.equal(exportEntries([{ track, result }]).files[0].text, plain.replaceAll('繁體', '繁体'));
+  assert.deepEqual(Object.keys(zip.files), ['manifest.json']);
+  assert.deepEqual(exportEntries([{ track, result }]).files, []);
 });
 
 test('foreign-language evidence protects neighboring kanji lines without overriding explicitly Chinese lyrics', () => {
@@ -128,4 +131,11 @@ test('repeat saves surface existing bad lyrics without fetching audio or alterin
   assert.deepEqual(await saveLyricsLocally(root, song, song.lyrics!.text),
     { status: 'exists', lyrics: standalone.lyrics, lyricsKind: 'protected' });
   assert.equal(await readFile(join(root, standalone.lyrics!), 'utf8'), invalid);
+});
+
+test('standalone lyric persistence rejects untimed text without creating files', async t => {
+  const root = await temporaryLibrary(t);
+  await assert.rejects(saveLyricsLocally(root, track, '第一句歌词\n第二句歌词'),
+    (error: unknown) => error instanceof SongError && error.status === 409);
+  assert.deepEqual(await readdir(root), []);
 });

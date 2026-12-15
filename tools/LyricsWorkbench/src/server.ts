@@ -252,6 +252,7 @@ export async function createServer(options: ServerOptions = {}) {
           normalize(chosen.candidate.title) !== normalize(track.title) || normalize(chosen.candidate.artist) !== normalize(track.artist)) {
         return reply.code(409).send({ error: '没有核对到可保存的歌词，请重新选择歌词版本。' });
       }
+      if (chosen.result.status !== 'timed') return reply.code(409).send({ error: '这份歌词没有有效时码，无法用于播放联动，未保存。' });
       signal.throwIfAborted();
       return saveLyricsLocally(local.root, track, text, result.status === 'review' ? `歌词 ${chosen.candidate.id}` : undefined, lyricScript);
     });
@@ -428,9 +429,12 @@ export async function createServer(options: ServerOptions = {}) {
       return withSongRequest(request, reply, 25_000, async signal => {
         const { track } = await catalog.detail(id, signal);
         if (track.availability !== 'lyrics-only' || !track.lyrics) return reply.code(409).send({ error: '没有可保存的歌词。' });
+        if (track.lyrics.kind !== 'timed') return reply.code(409).send({ error: '这份歌词没有可用时码，无法用于播放联动，未保存。' });
         signal.throwIfAborted();
         const alternate = optionsBody?.alternate === true;
-        return saveLyricsLocally(local.root, track, track.lyrics.text, alternate ? `歌词 ${id}` : undefined, lyricScript, track.lyrics.kind);
+        const result = await saveLyricsLocally(local.root, track, track.lyrics.text, alternate ? `歌词 ${id}` : undefined, lyricScript);
+        if (result.status === 'lyrics-saved') local.invalidate();
+        return result;
       });
     }
     if (activeDownloads >= 2) {

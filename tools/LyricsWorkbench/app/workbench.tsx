@@ -15,6 +15,7 @@ import { Icon, Status } from './ui';
 import { canDownload } from './song-downloads';
 import { lyricText } from '../src/export';
 import { defaultLyricScript, type LyricScript } from '../src/lyric-script';
+import { validatedLyricKind } from '../src/lyric-quality';
 
 function rowTitle(row: WorkspaceRow) { return row.track.title; }
 
@@ -45,6 +46,11 @@ export default function Workbench() {
   const activeLocal = singleLocal ? detail?.local : undefined;
   const upgradesPlain = activeLocal?.lyricsKind === 'plain';
   const timedChoice = chosen?.result.status === 'timed';
+  const lyricCandidate = chosen?.candidate;
+  const candidateHasTiming = !!lyricCandidate && validatedLyricKind(lyricCandidate.synced, lyricCandidate.duration, 0) === 'timed';
+  const selectedPlainLyric = state.selected?.kind === 'song' && state.selected.track.provider === 'lrclib' && detail?.key === state.selected.key && chosen?.result.status === 'plain';
+  const canSaveStandaloneLyric = state.localEnabled && state.lyricSource === 'lrclib' && detail?.song?.provider === 'bilibili-video' &&
+    lyricCandidate && lyricCandidate.id > 0 && candidateHasTiming && (!videoLyricReview || candidateId !== undefined) && chosen && lyricText(chosen.result) !== null;
 
   function select(row: WorkspaceRow) { if (row.key !== state.selected?.key) { setPlayingKey(''); setPreviewRequest(undefined); } state.select(row); actions.clearJob(); }
   function preview(row: WorkspaceRow) { select(row); setPreviewRequest({ key: row.key, id: ++previewSequence.current }); }
@@ -110,7 +116,7 @@ export default function Workbench() {
         </select></label>
         <button type="button" className="button ghost" disabled={busy || !activeRows.length || (!chosenRows.length && !!detail && !(detail.song && canDownload(detail.song)) && (!chosen || lyricText(chosen.result) === null))} onClick={() => runAction('export')}><Icon name="download" size={16} />一键下载</button>
         <button type="button" className="button primary wb-save-button" aria-busy={saving || undefined} aria-describedby={saveNotice ? 'wb-save-notice' : undefined}
-          disabled={busy || !activeRows.length || !state.localEnabled || (singleLocal && (!activeLocal || !timedChoice || activeLocal.hasLyrics && !upgradesPlain))}
+          disabled={busy || !activeRows.length || !state.localEnabled || selectedPlainLyric || (singleLocal && (!activeLocal || !timedChoice || activeLocal.hasLyrics && !upgradesPlain))}
           onClick={() => runAction('save')}>
           {saving ? <LoaderCircle className="wb-save-spinner" size={16} aria-hidden="true" /> : <Icon name="folder" size={16} />}
           {saving ? '正在保存' : upgradesPlain ? '补齐歌词时码' : '保存到本机目录'}</button></div>
@@ -139,11 +145,17 @@ export default function Workbench() {
               onPlaybackChange={playing => setPlayingKey(previous => playing ? detail.key : previous === detail.key ? '' : previous)}
               result={chosen?.result ?? detail.result} lyricScript={lyricScript} audioFile={actions.audioFiles.get(detail.song ? `${detail.song.provider}:${detail.song.id}` : '')}
               lyricSourceControl={lyricSourceControl} lyricSource={state.lyricSource} lyricStatus={detail.result.status !== 'error' && <Status result={chosen?.result ?? detail.result} />} onRetry={detail.result.status !== 'running' && !detail.findingTiming ? retryLyrics : undefined}
+              lyricActions={canSaveStandaloneLyric && <button className="text-button" type="button" disabled={busy}
+                title="按 LRCLIB 的歌名和歌手保存带时码歌词到独立歌词目录；录音版本仍需核对"
+                onClick={() => void actions.saveStandaloneLyric(lyricCandidate.id, lyricCandidate.title)}>保存带时码歌词</button>}
               retryLabel={state.lyricSource === 'lrclib' && detail.local?.lyricsKind === 'plain' ? '查找歌词时码' : undefined}
               lyricOptions={<>
                 {lrclibRow && <label className="wb-version">歌词版本<select aria-label="歌词版本" value={state.version?.id ?? lrclibRow.versions[0].id} onChange={event => { const choice = lrclibRow.versions.find(item => item.id === event.target.value); if (choice) chooseVersion(choice); }}>{lrclibRow.versions.map(version => <option key={version.id} value={version.id}>{version.title} · {version.artist} · {formatTime(version.duration)}</option>)}</select></label>}
                 {lyricVersions.length > 0 && <label className="wb-version">匹配歌词<select aria-label="匹配歌词" value={(requiresLyricChoice ? candidateId : chosen?.candidate.id) ?? ''} onChange={event => chooseCandidate(Number(event.target.value))}>{(!chosen || requiresLyricChoice && candidateId === undefined) && <option value={''} disabled>选择歌词版本</option>}{lyricVersions.map((candidate: LyricCandidate) => <option key={candidate.id} value={candidate.id}>{candidate.title} · {candidate.album || '未知版本'} · {candidate.artist} · {formatTime(candidate.duration)}</option>)}</select></label>}
                 {videoLyricReview && candidateId === undefined && <p className="wb-hint" role="status">当前预览首个版本，可切换查看其他歌词。</p>}
+                {chosen?.mode === 'plain' && detail.song?.provider === 'bilibili-video' && state.lyricSource === 'lrclib' && <p className="wb-hint" role="status">
+                  {candidateHasTiming ? '此 LRCLIB 时码尚未与当前 B 站录音核对，保存后会放入独立歌词目录。' : '此版本没有有效时码，不能保存为可联动歌词。'}</p>}
+                {detail.song?.provider === 'lrclib' && chosen?.result.status === 'plain' && <p className="wb-hint" role="status">此歌词没有时码，不能保存为可联动歌词。</p>}
                 {chosen?.mode === 'plain' && detail.song?.provider !== 'bilibili-video' && <p className="wb-hint" role="status">未核对到这版音频的可用时码，仅供阅读。</p>}
                 {detail.local?.lyricsKind === 'timed' && detail.result.status === 'timed' && detail.result.candidate.id === -1 && <p className="wb-lyric-note">正在使用本地同步歌词。</p>}
                 {detail.local?.lyricsKind === 'plain' && <p className="wb-lyric-note" role="status">{detail.findingTiming ? '正在查找时码，仍显示本地歌词。'

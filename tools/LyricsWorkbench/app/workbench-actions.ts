@@ -82,6 +82,25 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
     if (data.result.status !== 'error') state.cache.current.set(cacheKey, data);
     return data;
   }
+  async function saveStandaloneLyric(candidateId: number, title: string) {
+    if (!Number.isSafeInteger(candidateId) || candidateId <= 0 || task.current || pendingArtist.current) return;
+    const controller = new AbortController(); task.current = controller;
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]);
+    setJob({ busy: true, mode: 'save', message: `正在保存 LRCLIB 歌词 · ${title}` });
+    try {
+      const result = await jsonRequest<SongLocalSaveResult>(`/api/songs/lrclib/${candidateId}/save`, signal, { lyricScript });
+      const files = result.lyrics ? [{ title, lyrics: result.lyrics }] : undefined;
+      if (result.status === 'lyrics-saved') {
+        finish({ kind: 'success', message: `已保存《${title}》的 LRCLIB 带时码独立歌词。` }, files);
+      } else if (result.status === 'exists') {
+        finish({ kind: 'info', message: `《${title}》的独立歌词已存在，未覆盖原文件。` }, files);
+      } else {
+        finish({ kind: 'warning', message: `《${title}》的歌词与现有文件冲突，未写入。` });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) finish({ kind: 'error', message: failure(error).message });
+    } finally { if (task.current === controller) task.current = undefined; }
+  }
   async function perform(rows: WorkspaceRow[], mode: 'save' | 'export', explicit?: { key: string; approval: LyricApproval }, metadata: ReadonlyMap<string, VideoMetadataOverride> = new Map()) {
     if (!rows.length || task.current) return;
     const controller = new AbortController(); task.current = controller;
@@ -177,6 +196,10 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
             if (detail.result.status === 'review' && candidateId === undefined) {
               skipped.push(`${row.track.title}：请先选择歌词版本，再保存`); continue;
             }
+            const chosen = chooseLyrics(detail.result, candidateId, detail.track);
+            if (!chosen || chosen.result.status !== 'timed' || lyricText(chosen.result) === null) {
+              skipped.push(`${row.track.title}：歌词没有有效时码，无法保存为可联动歌词`); continue;
+            }
             recordSave(row, await jsonRequest<SongLocalSaveResult>('/api/local-library/lyrics-only', signal, { track: row.track, candidateId, lyricScript }));
             continue;
           }
@@ -262,5 +285,5 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
       if (!controller.signal.aborted) finish({ kind: 'error', message: `${done + addedLyrics + standaloneLyrics ? `已写入 ${done + addedLyrics + standaloneLyrics} 项。` : ''}${signal.aborted ? '处理超时，请检查已保存文件后重试。' : failure(error).message}` }, files);
     } finally { if (task.current === controller) task.current = undefined; }
   }
-  return { job, audioFiles, downloadedKeys, run, artistRequest, confirmArtists, cancelArtists, clearJob: () => { if (!task.current) setJob(undefined); } };
+  return { job, audioFiles, downloadedKeys, run, saveStandaloneLyric, artistRequest, confirmArtists, cancelArtists, clearJob: () => { if (!task.current) setJob(undefined); } };
 }
