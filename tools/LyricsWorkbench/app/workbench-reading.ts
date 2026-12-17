@@ -8,12 +8,8 @@ export function workbenchSongLabel({ title, artist }: SongName, video: boolean, 
   if (!video) return { title, artist, edition: '' };
   const raw = sourceTitle ?? title;
   const quality = raw.match(/\b([248]k)\s*(?:(60)\s*(帧|fps))?/iu);
-  const edition = /录音棚试听/u.test(raw) ? '录音棚试听版'
-    : /循环单曲/u.test(raw) ? '循环单曲'
-    : /翻唱|外语版/u.test(raw) ? '翻唱版本'
-    : quality ? [quality[1].toUpperCase(), quality[2] && `${quality[2]} ${quality[3].toUpperCase()}`, /\bMV\b/iu.test(raw) && 'MV'].filter(Boolean).join(' ')
-    : /hi[- ]?res|无损/iu.test(raw) ? 'Hi-Res 试听版'
-    : raw === title ? 'B 站投稿' : raw.replace(`《${title}》`, '').replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, '') || 'B 站投稿';
+  const edition = quality ? [quality[1].toUpperCase(), quality[2] && `${quality[2]} ${quality[3].toUpperCase()}`, '视频 · 音质待核'].filter(Boolean).join(' ')
+    : 'B 站投稿 · 音质待核';
   return { title, artist, edition };
 }
 

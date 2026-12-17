@@ -8,7 +8,7 @@ import { SongError, type SongCatalog } from '../src/songs';
 
 const studio: SongSummary = { provider: 'artist', id: '1', title: '晴天', artist: '周杰伦', album: '叶惠美', duration: 270, availability: 'ready' };
 const live: SongSummary = { ...studio, provider: 'jamendo', id: '2', album: '演唱会', duration: 285, availability: 'stream-only' };
-const lyric: SongSummary = { ...studio, provider: 'lrclib', id: '3', availability: 'lyrics-only' };
+const lyric: SongSummary = { ...studio, provider: 'lrclib', id: '3', availability: 'lyrics-only', lyricsKind: 'timed' };
 
 const raw = { id: 3, trackName: '晴天', artistName: '周杰伦', albumName: '叶惠美', duration: 270,
   instrumental: false, syncedLyrics: '[00:01.00]测试歌词', plainLyrics: '测试歌词' };

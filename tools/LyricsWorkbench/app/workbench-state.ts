@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { exactArtist, mergeTracks } from '../src/collection';
 import { candidateResult } from '../src/match';
 import type { LocalLibrarySearch, LocalLyricsLookup, LocalTrack, TimingLookup } from '../src/local-library-types';
-import { songProviderLabels, songProviders, type SongAvailability, type SongCatalogStatus, type SongDetail, type SongProvider, type SongSummary } from '../src/song-types';
+import { songProviderLabels, songProviders, recordingVariant, songVariant, type SongAvailability, type SongCatalogStatus, type SongDetail, type SongProvider, type SongSummary } from '../src/song-types';
+import type { VideoMetadataOverride } from '../src/video-lyrics';
 import type { Artist, ItemState, Track, TrackPage } from '../src/types';
 import { localSearchTerms, workspaceRows, type WorkspaceRow } from '../src/workbench';
 import { checked, failure, SongSearchRequest, type SourceResult } from './song-requests';
-import { songDetailPath, songKey, trackPath } from './song-downloads';
+import { songDetailPath, songKey, songWithManualMetadata, trackPath } from './song-downloads';
 import { videoMetadataPayload } from './workbench-save-confirmation';
 import { useToast } from './toast';
 
@@ -15,7 +16,7 @@ export async function jsonRequest<T>(url: string, signal?: AbortSignal, body?: u
     ...(body !== undefined ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) }));
   return response.json() as Promise<T>;
 }
-export type WorkbenchDetail = { key: string; track: Track; result: ItemState; local?: LocalTrack; song?: SongDetail; timing?: TimingLookup; findingTiming?: boolean };
+export type WorkbenchDetail = { key: string; track: Track; result: ItemState; local?: LocalTrack; song?: SongDetail; timing?: TimingLookup; timingKey?: string; timingNote?: string; edits?: VideoMetadataOverride; findingTiming?: boolean };
 export function rowTrack(row: WorkspaceRow): Track {
   return row.kind === 'song' ? { ...row.track, duration: row.track.duration || null, albums: row.track.album ? [row.track.album] : [] } : row.track;
 }
@@ -23,7 +24,7 @@ export type SongSearchSource = 'all' | 'local' | 'musicbrainz' | SongProvider;
 const includesLocal = (source: SongSearchSource) => source === 'all' || source === 'local';
 const songSearchProviders = (source: SongSearchSource, providers: SongProvider[]) => source === 'all' ? providers : providers.filter(provider => provider === source);
 
-export type LyricSource = 'recording' | 'lrclib';
+export type LyricSource = 'auto' | 'recording' | 'lrclib';
 
 export function detailCacheKey(row: WorkspaceRow, version: SongSummary | undefined, source: LyricSource) {
   return JSON.stringify([row.key, version && songKey(version), source]);
@@ -33,25 +34,42 @@ export async function refreshLyrics(detail: WorkbenchDetail, signal: AbortSignal
   searchTiming = false, onReady?: (detail: WorkbenchDetail) => void): Promise<WorkbenchDetail> {
   const { song, local } = detail;
   if (song) {
+    const base = { ...detail, timing: undefined, timingKey: undefined, timingNote: undefined, findingTiming: false };
+    let attached: ItemState | undefined;
     if (song.lyrics && (source !== 'lrclib' || song.provider === 'lrclib')) {
-      return { ...detail, result: candidateResult({ id: Number(song.id) || -1, title: song.title,
+      attached = candidateResult({ id: Number(song.id) || -1, title: song.title,
         artist: song.artist, album: song.album, duration: song.duration || null, instrumental: false,
-        synced: song.lyrics.kind === 'timed' ? song.lyrics.text : '', plain: song.lyrics.kind === 'plain' ? song.lyrics.text : '' }) };
+        synced: song.lyrics.kind === 'timed' ? song.lyrics.text : '', plain: song.lyrics.kind === 'plain' ? song.lyrics.text : '' });
+      if (source !== 'auto' || song.provider === 'lrclib' || attached.status === 'timed') return { ...base, result: attached };
     }
-    if (source === 'recording' || !song.title || !song.artist || song.videoTitleUncertain) return { ...detail, result: { status: 'missing' } };
-    onReady?.({ ...detail, result: { status: 'running' } });
+    if (source === 'recording' || !song.title || !song.artist || song.videoTitleUncertain) return { ...base, result: attached ?? { status: 'missing' } };
+    onReady?.({ ...base, result: attached ?? { status: 'running' }, findingTiming: !!attached });
     try {
-      const response = await jsonRequest<{ result: ItemState }>(`${trackPath(song)}/lyrics`, signal,
-        videoMetadataPayload(song));
-      return { ...detail, result: response.result };
+      const response = await jsonRequest<{ result: ItemState; timing?: TimingLookup; timingKey?: string; timingNote?: string }>(`${trackPath(song)}/lyrics`, signal,
+        videoMetadataPayload(song, detail.edits));
+      if (song.acceptsTiming && response.timingKey) {
+        return { ...base, result: attached ?? { status: 'missing' }, timing: response.timing, timingKey: response.timingKey };
+      }
+      if (attached && response.result.status !== 'timed') {
+        return { ...base, result: attached, timing: response.result.status === 'review' ? response.result : undefined };
+      }
+      return { ...base, result: response.result, timing: response.timing, timingKey: response.timingKey, timingNote: response.timingNote };
     } catch (error) {
       signal.throwIfAborted();
-      return { ...detail, result: { status: 'error', message: failure(error).message } };
+      const issue = { status: 'error' as const, message: failure(error).message };
+      return attached ? { ...base, result: attached, timing: issue } : { ...base, result: issue };
     }
   }
   if (local) {
-    const response = await jsonRequest<LocalLyricsLookup>(`/api/local-library/${local.id}/lyrics`, signal, {
-      ...(searchTiming ? { searchTiming } : {}), ...(source ? { lyricSource: source } : {}),
+    const path = `/api/local-library/${local.id}/lyrics`;
+    if (source === 'auto' && local.hasLyrics && onReady) {
+      const existing = await jsonRequest<LocalLyricsLookup>(path, signal, { lyricSource: 'recording' });
+      const ready = { ...existing, key: detail.key, local: existing.track };
+      if (existing.track.lyricsKind === 'timed' || existing.track.lyricsKind === 'protected') return ready;
+      if (existing.result.status === 'plain') onReady({ ...ready, findingTiming: true });
+    }
+    const response = await jsonRequest<LocalLyricsLookup>(path, signal, {
+      ...(searchTiming || source === 'auto' ? { searchTiming: true } : {}), ...(source && source !== 'auto' ? { lyricSource: source } : {}),
     });
     return { ...response, key: detail.key, local: response.track };
   }
@@ -61,14 +79,20 @@ export async function refreshLyrics(detail: WorkbenchDetail, signal: AbortSignal
 }
 
 export async function fetchDetail(row: WorkspaceRow, signal: AbortSignal, version?: SongSummary, onReady?: (detail: WorkbenchDetail) => void,
-  searchTiming = false, source?: LyricSource): Promise<WorkbenchDetail> {
+  searchTiming = false, source?: LyricSource, edits?: VideoMetadataOverride): Promise<WorkbenchDetail> {
   if (row.kind === 'song') {
-    const { track: song } = await jsonRequest<{ track: SongDetail }>(songDetailPath(version ?? row.track), signal);
+    const { track: original } = await jsonRequest<{ track: SongDetail }>(songDetailPath(version ?? row.track), signal);
+    const song = edits ? { ...original, ...editedSong(original, edits) } : original;
     const track: Track = { ...song, id: songKey(song), duration: song.duration || null, albums: song.album ? [song.album] : [] };
-    return refreshLyrics({ key: row.key, track, song, result: { status: 'missing' } }, signal, source, searchTiming, onReady);
+    return refreshLyrics({ key: row.key, track, song, edits, result: { status: 'missing' } }, signal, source, searchTiming, onReady);
   }
   return refreshLyrics({ key: row.key, track: row.track, result: { status: 'missing' }, ...(row.kind === 'local' ? { local: row.track } : {}) },
-    signal, source, searchTiming);
+    signal, source, searchTiming, onReady);
+}
+
+function editedSong(song: SongSummary, edits: VideoMetadataOverride) {
+  return { ...songWithManualMetadata(song, edits), videoSourceTitle: song.videoSourceTitle ?? song.title,
+    videoTitleUncertain: song.videoTitleUncertain && !edits.manualTitle };
 }
 
 export function useWorkbench() {
@@ -88,7 +112,7 @@ export function useWorkbench() {
   const [availability, setAvailability] = useState<ReadonlyMap<string, SongAvailability>>(new Map());
   const [songSource, setSongSource] = useState<SongSearchSource>('all');
   const [submittedSongSource, setSubmittedSongSource] = useState<SongSearchSource>('all');
-  const [lyricSource, setLyricSource] = useState<LyricSource>('recording');
+  const [lyricSource, setLyricSource] = useState<LyricSource>('auto');
   const [providers, setProviders] = useState<SongProvider[]>([]);
   const activeSongSource = useRef<SongSearchSource>('all');
   const [sources, setSources] = useState<readonly SourceResult[]>([]);
@@ -109,7 +133,12 @@ export function useWorkbench() {
   const [detail, setDetail] = useState<WorkbenchDetail>();
   const loaded = useRef<{ key: string; detail: WorkbenchDetail } | undefined>(undefined);
   const cache = useRef(new Map<string, WorkbenchDetail>());
-  const songs = useMemo(() => sources.flatMap(source => source.state === 'done' ? source.tracks : []), [sources]);
+  const [videoEdits, setVideoEdits] = useState<ReadonlyMap<string, VideoMetadataOverride>>(new Map());
+  const songs = useMemo(() => sources.flatMap(source => source.state === 'done' ? source.tracks : []).map(song => {
+    const edits = videoEdits.get(songKey(song));
+    return edits ? editedSong(song, edits) : song;
+  }), [sources, videoEdits]);
+  const edits = videoEdits.get(selectedKey);
   const rows = useMemo(() => workspaceRows(local, catalog, songs, submitted, availability), [local, catalog, songs, submitted, availability]);
   const selected = rows.find(row => row.key === selectedKey);
   const version = versions.get(selectedKey);
@@ -183,7 +212,7 @@ export function useWorkbench() {
     const task = new AbortController(); searchTask.current = task;
     activeSongSource.current = songSource;
     setSubmittedSongSource(songSource);
-    setSubmitted(term); setAvailability(new Map()); setLocal([]); setCatalog([]); setArtist(undefined); setArtists([]); setArtistLookupFailed(false);
+    setSubmitted(term); setVideoEdits(new Map()); setAvailability(new Map()); setLocal([]); setCatalog([]); setArtist(undefined); setArtists([]); setArtistLookupFailed(false);
     autoPlayPending.current = true;
     setSelection(undefined); setVersions(new Map()); setDetail(undefined); setNext(null); cache.current.clear(); loaded.current = undefined;
     if (includesLocal(songSource)) void findLocal([term], task);
@@ -224,11 +253,15 @@ export function useWorkbench() {
   useEffect(() => {
     const first = rows[0];
     if (selectedKey || !first) return;
-    // Keep the selected recording when a slower source adds results.
-    const autoPlay = autoPlayPending.current;
+    // Don't let a fast lyric-only response or an unverified upload win a race with local audio.
+    if (first.kind !== 'local' && (localBusy || !statusReady || sources.some(source =>
+      source.state === 'pending' && source.provider !== 'lrclib' &&
+      (source.provider !== 'bilibili-video' || first.kind === 'catalog' || first.track.provider === 'lrclib')))) return;
+    const variant = first.kind === 'song' ? songVariant(first.track) : recordingVariant(first.track.title);
+    const autoPlay = autoPlayPending.current && (!variant || recordingVariant(submitted) === variant);
     autoPlayPending.current = false;
     setSelection(current => current ?? { key: first.key, autoPlay });
-  }, [rows, selectedKey]);
+  }, [rows, selectedKey, localBusy, statusReady, sources, submitted]);
   useEffect(() => {
     const row = rowsRef.current.find(item => item.key === selectedKey);
     if (!row) { setDetail(undefined); return; }
@@ -247,16 +280,16 @@ export function useWorkbench() {
       }
     }
     if (remembered && !detailAttempt) { publish(remembered); return; }
-    const localPlain = lyricSource === 'lrclib' && current?.local?.lyricsKind === 'plain' && current.result.status === 'plain' ? current : undefined;
+    const localPlain = lyricSource !== 'recording' && current?.local?.lyricsKind === 'plain' && current.result.status === 'plain' ? current : undefined;
     const base = current ?? { key: row.key, track: rowTrack(row), result: { status: 'pending' as const },
       ...(row.kind === 'local' ? { local: row.track } : {}) };
     setDetail(localPlain ? { ...localPlain, timing: undefined, findingTiming: true }
-      : { ...base, result: { status: 'running' }, timing: undefined, findingTiming: false });
+      : { ...base, result: { status: 'running' }, timing: undefined, timingKey: undefined, timingNote: undefined, findingTiming: false });
     const refresh = current && (current.song || row.kind !== 'song');
-    const searchTiming = row.kind === 'local' && lyricSource === 'lrclib';
+    const searchTiming = row.kind === 'local' && lyricSource !== 'recording';
     const request = refresh
       ? refreshLyrics(base, task.signal, lyricSource, searchTiming)
-      : fetchDetail(row, task.signal, version, publish, searchTiming, lyricSource);
+      : fetchDetail(row, task.signal, version, publish, searchTiming, lyricSource, edits);
     void request.then(data => {
       if (task.signal.aborted) return;
       if (data.result.status !== 'error' && data.timing?.status !== 'error') cache.current.set(cacheKey, data);
@@ -271,10 +304,19 @@ export function useWorkbench() {
         : { ...base, result: { status: 'error', message: issue.message }, timing: undefined, findingTiming: false });
     });
     return () => task.abort();
-  }, [selectedKey, version, detailAttempt, lyricSource, submitted, notify]);
+  }, [selectedKey, version, detailAttempt, lyricSource, submitted, notify, edits]);
 
   return { query, setQuery, submitted, rows, selected, autoPlay: selection?.autoPlay ?? false, detail, version, versions, root, localEnabled, localBusy, artist, artists, next,
     catalogBusy, searching, cache, songSource, setSongSource, submittedSongSource, providers, lyricSource,
+    videoEdits,
+    correctVideo: (change: VideoMetadataOverride) => {
+      if (!detail?.song || detail.song.provider !== 'bilibili-video' || selectedKey !== detail.key) return;
+      const value = { ...edits, ...change };
+      setVideoEdits(previous => new Map(previous).set(selectedKey, value));
+      for (const [key, cached] of cache.current) if (cached.key === selectedKey) cache.current.delete(key);
+      loaded.current = undefined;
+      setDetailAttempt(n => n + 1);
+    },
     changeLyricSource: (source: LyricSource) => { setDetailAttempt(0); setLyricSource(source); },
     search, select: (row: WorkspaceRow) => { autoPlayPending.current = false; setDetailAttempt(0); setSelection({ key: row.key, autoPlay: false }); },
     chooseVersion: (song: SongSummary) => { setDetailAttempt(0); setVersions(current => new Map(current).set(selectedKey, song)); },

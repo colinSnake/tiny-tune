@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { accessSync, constants, statSync } from 'node:fs';
 import { delimiter, isAbsolute, join } from 'node:path';
+import { parseBuffer } from 'music-metadata';
 import { readBounded } from './response-body';
 import { parseLyrics, readCompleteAudio, SongError, songUserAgent, type SongCatalog, type SongRecord } from './songs';
 import { songMatchScore, type SongSummary } from './song-types';
@@ -144,6 +145,18 @@ export class BilibiliCatalog implements SongCatalog {
   }
 }
 
+// Measure the source track from MP4 sample sizes before any MP3 re-encoding.
+export async function checkSourceAudio(original: Buffer) {
+  const { format } = await parseBuffer(original, { mimeType: 'audio/mp4' }, { duration: true, skipCovers: true })
+    .catch(() => { throw new SongError('无法读取源音轨，未转码。请换一条投稿。', 409); });
+  if (!format.hasAudio || format.hasVideo || !format.duration || !Number.isFinite(format.bitrate) || !format.bitrate) {
+    throw new SongError('无法核实源音轨码率，未转码。请换一条投稿。', 409);
+  }
+  if (!format.lossless && format.bitrate < 128_000) {
+    throw new SongError(`源音轨约 ${Math.floor(format.bitrate / 1000)} kbps，低于 128 kbps，未转码。请换一条投稿。`, 409);
+  }
+}
+
 export class BilibiliMedia {
   constructor(private readonly commands: Commands | false = discoverTools()) {}
 
@@ -172,6 +185,8 @@ export class BilibiliMedia {
       throw new SongError('B 站未返回这个分集的完整公开音轨。可以稍后重试，或选择另一条投稿。', 502);
     }
     if (expectedHash && hash(original) !== expectedHash) throw new SongError('B 站音轨版本已变更，需要重新核对后才能下载。', 409);
+    await checkSourceAudio(original);
+    signal.throwIfAborted();
     // Keep MP3 compatibility without imposing a second fixed 128 kbps bottleneck.
     // VBR cannot restore detail absent in the source and does not imply lossless audio.
     let mp3: Buffer;

@@ -1,7 +1,8 @@
 import { parseIsrc } from './audio';
 import { BodyTooLarge, readBounded } from './response-body';
-import { matchLyrics } from './match';
-import { matchVideoLyrics, matchesLyricIdentity, videoLyricQuery } from './video-lyrics';
+import { Converter } from 'opencc-js/cn2t';
+import { candidateResult, matchLyrics, normalize, timingFits } from './match';
+import { lyricNameKey, matchVideoLyrics, matchesLyricIdentity, videoLyricQuery } from './video-lyrics';
 import type { Artist, LyricCandidate, Track, TrackPage } from './types';
 
 export class UpstreamError extends Error {
@@ -104,6 +105,16 @@ const rows = (input: unknown, field: string): Row[] => {
 export const isMbid = (value: string) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 const agent = 'TinytuneLyricsWorkbench/0.1.0 (https://github.com/colinSnake/tiny-tune)';
 
+let traditional: ReturnType<typeof Converter> | undefined;
+
+function alternateTitle(title: string) {
+  if (!/\p{Script=Han}/u.test(title) || /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(title)) return;
+  const simplified = lyricNameKey(title);
+  if (simplified !== normalize(title)) return simplified;
+  const other = (traditional ??= Converter({ from: 'cn', to: 't' }))(title);
+  if (other !== title) return other;
+}
+
 export class MusicSources {
   private mb: RequestQueue;
   private lrc: RequestQueue;
@@ -192,9 +203,20 @@ export class MusicSources {
       instrumental: row.instrumental === true, synced: string(row.syncedLyrics, 1_048_576), plain: string(row.plainLyrics, 1_048_576) };
   }
 
+  private lyricRows(data: unknown, limit: number) {
+    const records = rows(data, 'lyrics').slice(0, limit);
+    const valid: LyricCandidate[] = [];
+    for (const record of records) {
+      try { valid.push(this.lyricCandidate(record)); }
+      catch (error) { if (!(error instanceof UpstreamError)) throw error; }
+    }
+    if (records.length && !valid.length) throw new UpstreamError('数据源返回了无效的歌词记录。');
+    return valid;
+  }
+
   async searchLyrics(query: string, signal?: AbortSignal, limit: 20 | 100 = 20) {
     const data = await this.query('lyrics', '/api/search', { q: query }, signal, 512 * 1024);
-    return rows(data, 'lyrics').slice(0, limit).map(row => this.lyricCandidate(row));
+    return this.lyricRows(data, limit);
   }
 
   async lyricRecord(id: string, signal?: AbortSignal) {
@@ -204,27 +226,51 @@ export class MusicSources {
     return this.lyricCandidate(row);
   }
 
-  private async lookupLyrics(track: Track, match: typeof matchLyrics, signal?: AbortSignal, videoQuery?: string) {
-    const structured = async () => {
-      const data = await this.query('lyrics', '/api/search', { track_name: track.title, artist_name: track.artist }, signal, 512 * 1024);
-      return rows(data, 'lyrics').slice(0, 20).map(row => this.lyricCandidate(row));
-    };
-    const combined = () => this.searchLyrics(videoQuery ?? `${track.title} ${track.artist}`, signal, 100);
-    const titleOnly = () => this.searchLyrics(track.title, signal, 100);
-    for (const search of videoQuery ? [combined, structured, titleOnly] : [structured, combined, titleOnly]) {
-      const candidates = await search();
+  // Use the same bounded fallback for local audio, catalog recordings and video hints.
+  async lyricCandidates(track: Track, signal?: AbortSignal, video = false) {
+    if (!track.title.trim() || !track.artist.trim()) return [];
+    const structured = async () => this.lyricRows(await this.query('lyrics', '/api/search',
+      { track_name: track.title, artist_name: track.artist }, signal, 512 * 1024), 100);
+    const combined = () => this.searchLyrics(video ? videoLyricQuery(track) : `${track.title} ${track.artist}`, signal, 100);
+    const searches = video ? [combined, structured] : [structured, combined];
+    searches.push(() => this.searchLyrics(track.title, signal, 100), async () => {
+      const other = alternateTitle(track.title);
+      return other ? this.searchLyrics(other, signal, 100) : [];
+    });
+    const found = new Map<number, { candidate: LyricCandidate; rank: number }>();
+    const albums = new Set(track.albums.map(normalize).filter(Boolean));
+    for (const search of searches) {
       signal?.throwIfAborted();
-      const result = match(track, candidates.filter(candidate => matchesLyricIdentity(track, candidate)));
-      if (result.status !== 'missing') return result;
+      let candidates: LyricCandidate[];
+      try { candidates = await search(); }
+      catch (error) {
+        signal?.throwIfAborted();
+        if (!found.size || !(error instanceof UpstreamError)) throw error;
+        break; // Keep usable text on a failed supplementary request. Never retry through a cooldown.
+      }
+      signal?.throwIfAborted();
+      let complete = false;
+      for (const candidate of candidates) {
+        if (!matchesLyricIdentity(track, candidate)) continue;
+        const result = candidateResult(candidate);
+        if (result.status === 'missing') continue;
+        const timed = result.status === 'timed' && timingFits(track, candidate);
+        const sameAlbum = albums.has(normalize(candidate.album));
+        const exact = normalize(track.title) === normalize(candidate.title) && normalize(track.artist) === normalize(candidate.artist);
+        const rank = Number(timed) * 8 + Number(exact) * 4 + Number(sameAlbum) * 2 + Number(!candidate.instrumental);
+        if ((found.get(candidate.id)?.rank ?? -1) < rank) found.set(candidate.id, { candidate, rank });
+        if (timed && (video || exact && (!albums.size || sameAlbum))) complete = true;
+      }
+      if (complete) break;
     }
-    return { status: 'missing' } as const;
+    return [...found.values()].sort((a, b) => b.rank - a.rank).map(entry => entry.candidate);
   }
 
   async lyrics(track: Track, signal?: AbortSignal) {
-    return this.lookupLyrics(track, matchLyrics, signal);
+    return matchLyrics(track, await this.lyricCandidates(track, signal));
   }
 
   async videoLyrics(track: Track, signal?: AbortSignal) {
-    return this.lookupLyrics(track, matchVideoLyrics, signal, videoLyricQuery(track));
+    return matchVideoLyrics(track, await this.lyricCandidates(track, signal, true));
   }
 }

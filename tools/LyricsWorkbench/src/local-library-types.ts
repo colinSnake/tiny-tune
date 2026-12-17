@@ -1,9 +1,9 @@
 import type { ItemState, LyricCandidate, LyricResult, Track } from './types';
 import { lyricQualityIssue } from './lyric-quality';
 import { matchesLyricIdentity } from './video-lyrics';
-import { candidateResult, normalize } from './match';
+import { candidateResult, timingFits } from './match';
 
-export type LocalTrack = Track & { file: string; hasLyrics: boolean; lyricsKind?: 'plain' | 'timed' | 'protected'; confirmTiming?: boolean };
+export type LocalTrack = Track & { file: string; embeddedLyrics?: boolean; codec?: string; kbps?: number; hasLyrics: boolean; lyricsKind?: 'plain' | 'timed' | 'protected'; confirmTiming?: boolean };
 export type LocalLibrarySearch = { enabled: boolean; root?: string; tracks: LocalTrack[]; limited?: boolean };
 export type TimingLookup = Extract<ItemState, { status: 'review' | 'missing' | 'error' }>;
 export type LocalLyricsLookup = { track: LocalTrack; result: LyricResult; timing?: TimingLookup };
@@ -24,10 +24,9 @@ export function fitsLocalRecording(track: Track, candidate: LyricCandidate) {
 }
 
 export function fitsTimedLyrics(track: Track, candidate: LyricCandidate) {
-  return candidateResult(candidate).status === 'timed' && fitsLocalRecording(track, candidate);
+  return timingFits(track, candidate);
 }
 
 export function matchesLocalLyricIdentity(track: Track, candidate: LyricCandidate) {
-  return (track as Partial<LocalTrack>).confirmTiming ? matchesLyricIdentity(track, candidate)
-    : normalize(candidate.title) === normalize(track.title) && normalize(candidate.artist) === normalize(track.artist);
+  return matchesLyricIdentity(track, candidate);
 }

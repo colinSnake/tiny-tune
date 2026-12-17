@@ -1,7 +1,7 @@
 import { BilibiliMedia, bilibiliReleases } from './bilibili-songs';
 import { RequestQueue } from './providers';
 import { SongError, songUserAgent, type SongCatalog, type SongRecord } from './songs';
-import { songMatchScore, type SongSummary } from './song-types';
+import { rankSongs, recordingVariant, songMatchScore, type SongSummary } from './song-types';
 import { readBounded } from './response-body';
 import { bilibiliCoverUrl, tagSongMp3, type SongCover } from './song-metadata';
 import { videoSongIdentity, type VideoSearchEvidence } from './video-lyrics';
@@ -119,8 +119,9 @@ export class BilibiliDiscovery implements SongCatalog {
     const album = [multi ? '合集' : '单曲投稿', multi ? `第 ${part.page} P` : '', video.uploader && `投稿：${video.uploader}`].filter(Boolean).join(' · ');
     const title = this.sourceTitle(video, part);
     const identity = videoSongIdentity(title, multi ? video.title : undefined, evidence);
+    const versionHint = recordingVariant(title) ?? (multi ? recordingVariant(video.title) : undefined);
     return { provider: 'bilibili-video', id: `${video.bvid}-${part.page}`, ...identity,
-      ...(title !== identity.title ? { videoSourceTitle: title } : {}),
+      ...(title !== identity.title ? { videoSourceTitle: title } : {}), ...(versionHint ? { versionHint } : {}),
       duration: part.duration, album, availability: this.audioBlock(video, part) ? 'stream-only' : 'audio-only' };
   }
 
@@ -155,12 +156,12 @@ export class BilibiliDiscovery implements SongCatalog {
         // Match all parts before taking the display limit: a requested song may be the 50th part.
         const matching = summaries.filter(part => songMatchScore(part, query) > 0);
         const selected = matching.length ? matching : summaries;
-        return [...selected.filter(part => part.availability === 'audio-only'), ...selected.filter(part => part.availability !== 'audio-only')].slice(0, 8);
+        return rankSongs(selected, query).slice(0, 8);
       }
       const album = [hit.collection ? '合集投稿' : hit.category, hit.uploader && `投稿：${hit.uploader}`].filter(Boolean).join(' · ');
       const identity = hit.collection ? { title: hit.title, artist: '' } : videoSongIdentity(hit.title, undefined, evidence);
       return [{ provider: 'bilibili-video', id: `${hit.bvid}-1`, ...identity, album,
-        ...(hit.title !== identity.title ? { videoSourceTitle: hit.title } : {}),
+        ...(hit.title !== identity.title ? { videoSourceTitle: hit.title } : {}), ...(hit.category === '音乐现场' ? { versionHint: '现场' } : {}),
         duration: hit.duration, availability: 'review' }];
     }).filter(group => group.length > 0);
     // Keep each post represented; share the remaining slots between expanded collections.
@@ -186,7 +187,7 @@ export class BilibiliDiscovery implements SongCatalog {
   private record(video: Video, part: Part, evidence?: VideoSearchEvidence): SongRecord {
     const summary = this.summary(video, part, evidence);
     const track = { ...summary, sourceUrl: videoUrl(video.bvid, part.page), previewUrl: null,
-      licenseUrl: null, bilibiliVideoId: video.bvid, bilibiliPage: part.page, lyrics: null,
+      licenseUrl: null, bilibiliVideoId: video.bvid, bilibiliPage: part.page, bilibiliCid: part.cid, lyrics: null,
       downloadNote: this.audioBlock(video, part)?.message };
     return { track, downloadUrl: null };
   }
@@ -202,7 +203,7 @@ export class BilibiliDiscovery implements SongCatalog {
     if (blocked) throw blocked;
     const source = this.record(video, part, evidence).track;
     const originalTitle = source.title;
-    const track = { ...source, artist: source.artist || manualArtist || '', title: manualTitle ?? originalTitle };
+    const track = { ...source, artist: manualArtist ?? source.artist, title: manualTitle ?? originalTitle };
     if (!track.artist || (source.videoTitleUncertain && !manualTitle)) {
       throw new SongError('请先确认这首歌的歌名和歌手。', 409);
     }

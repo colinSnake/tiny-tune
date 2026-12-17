@@ -57,7 +57,7 @@ function DownloadNote({ job, onCancel, onRetry, retryDisabled = false }: { job: 
   if (job.state === 'failed') return <RequestNote error={{ ...job.error, message: `「${job.item.title}」：${job.error.message}` }} retryLabel="重试下载" onRetry={onRetry} retryDisabled={retryDisabled} />;
   return <div className="song-download-note"><p role="status">
     {job.state === 'pending' ? <><span className="search-spinner" aria-hidden="true" /> 正在准备「{job.item.title}」的{job.item.availability === 'audio-only' ? 'MP3' : '下载包'}</>
-      : <><Icon name="download" size={16} /> 已发起「{job.item.title}」的下载。{job.item.availability === 'audio-only' ? '单首 MP3，不含歌词。' : '解压后请将 MP3 与同名 LRC 放在一起。'}{job.note}</>}
+      : <><Icon name="download" size={16} /> 已发起「{job.item.title}」的下载。{job.item.availability === 'audio-only' ? '单首 MP3，不含歌词。' : '解压后请将音频与同名 LRC 放在一起。'}{job.note}</>}
   </p>{job.state === 'pending' && <button type="button" className="button ghost" onClick={onCancel}>取消下载</button>}</div>;
 }
 
@@ -446,7 +446,7 @@ export default function SongDownload({ showLocalLyrics }: { showLocalLyrics: boo
                   </div>
                   {downloadInDetail && downloadFeedback}
                 </TrackPlayer>
-                <div className="song-source-links"><a href={track.sourceUrl} target="_blank" rel="noreferrer">{track.availability === 'lyrics-only' ? '查看歌词来源 ↗' : isBilibili(track) ? '打开 B 站投稿 ↗' : '查看录音来源 ↗'}</a>
+                <div className="song-source-links">{track.sourceUrl && <a href={track.sourceUrl} target="_blank" rel="noreferrer">{track.availability === 'lyrics-only' ? '查看歌词来源 ↗' : isBilibili(track) ? '打开 B 站投稿 ↗' : '查看录音来源 ↗'}</a>}
                   {track.licenseUrl && <a href={track.licenseUrl} target="_blank" rel="noreferrer">{track.licenseUrl.includes('/by-nc-sa/') ? '非商业 · 相同方式分享 ↗' : track.licenseUrl.includes('/by-nc') ? '限非商业使用 ↗' : '使用许可 ↗'}</a>}
                   {track.lyricSourceUrl && track.lyricSourceUrl !== track.sourceUrl && <a href={track.lyricSourceUrl} target="_blank" rel="noreferrer">歌词出处 ↗</a>}
                   <a className="song-back" href="#song-results">返回结果 ↑</a>

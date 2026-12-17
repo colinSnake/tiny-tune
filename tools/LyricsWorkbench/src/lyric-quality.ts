@@ -138,6 +138,15 @@ export function lyricQualityIssue(source: string, duration?: number | null, tole
       times.some(ms => ms - appliedOffset > (duration + tolerance) * 1000)) return 'timing';
 }
 
+// A few timestamps in one part of a full-length recording are not enough
+// evidence to pair an imported file automatically. Never interpolate gaps.
+export function hasLyricCoverage(source: string, duration: number) {
+  const sung = parseLrc(source).cues.filter(cue => cue.lines.some(line => !credit.test(line) && lyricBodyKey(line)));
+  if (duration < 60) return sung.length > 0;
+  return sung.some(c => c.ms < duration * 350) && sung.some(c => c.ms >= duration * 350 && c.ms < duration * 650) &&
+    sung.some(c => c.ms >= duration * 650);
+}
+
 export function validatedLyricKind(source: string, duration?: number | null, tolerance?: number): 'timed' | 'plain' | undefined {
   if (lyricQualityIssue(source, duration, tolerance)) return;
   const parsed = parseLrc(source);

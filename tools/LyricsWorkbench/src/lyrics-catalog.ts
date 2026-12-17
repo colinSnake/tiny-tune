@@ -2,6 +2,7 @@ import type { MusicSources } from './providers';
 import { hasInvalidLyricCandidate } from './lyric-quality';
 import { normalizeSearch, rankSongs, songMatchScore, type SongDetail, type SongSummary } from './song-types';
 import { isSongId, parseLyrics, SongError, type SongCatalog, type SongRecord } from './songs';
+import { lyricNameKey, videoLyricArtistHint } from './video-lyrics';
 import type { LyricCandidate } from './types';
 
 const ttl = 2 * 60_000;
@@ -39,19 +40,22 @@ export class LyricsCatalog implements SongCatalog {
     const cached = this.cache.get(key);
     if (cached && cached.until > Date.now()) return cached.tracks;
     this.cache.delete(key);
-    const candidates = await this.query(() => this.source.searchLyrics(query, signal));
+    const candidates = await this.query(() => this.source.searchLyrics(query, signal, 100));
     signal.throwIfAborted();
     const found = new Map<string, SongSummary>();
     const duplicates = new Set<string>();
+    const queryKey = lyricNameKey(videoLyricArtistHint(query) ?? query);
     for (const candidate of candidates) {
       const result = preview(candidate);
-      if (!result?.lyrics || !songMatchScore(result, query) || found.has(result.id)) continue;
+      if (!result?.lyrics || found.has(result.id)) continue;
+      if (!songMatchScore(result, query) && !songMatchScore({ title: lyricNameKey(result.title),
+        artist: lyricNameKey(videoLyricArtistHint(result.artist) ?? result.artist) }, queryKey)) continue;
       const { provider, id, title, artist, album, duration, availability } = result;
       // Drop identical supplier duplicates, not near matches with different lyrics, timing or release labels.
       const key = JSON.stringify([normalizeSearch(title), normalizeSearch(artist), normalizeSearch(album), duration, result.lyrics]);
       if (duplicates.has(key)) continue;
       duplicates.add(key);
-      found.set(id, { provider, id, title, artist, album, duration, availability });
+      found.set(id, { provider, id, title, artist, album, duration, availability, lyricsKind: result.lyrics.kind });
     }
     const tracks = rankSongs([...found.values()], query);
     this.cache.set(key, { until: Date.now() + ttl, tracks });

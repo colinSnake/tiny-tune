@@ -271,9 +271,11 @@ body:has(.wb-shell) {
 .wb-source-caption small { margin-top:3px; color:var(--muted); font-size:11px; }
 .wb-source-caption .wb-cover { height:29px; width:29px; flex:none; border:0; border-radius:7px; background:var(--wb-stage-mark); color:var(--accent); }
 .wb-lyrics-card { max-block-size:min(570px,70dvh); min-block-size:180px; padding:0 0 10px; border-radius:14px; background:linear-gradient(110deg,var(--wb-reading-wash),transparent); }
-.wb-lyrics-heading { min-height:57px; margin:0; padding:0 16px; gap:7px; background:transparent; }
+.wb-lyrics-heading { min-height:57px; flex-wrap:wrap; margin:0; padding:6px 16px; gap:7px; background:transparent; }
 .wb-lyrics-heading h3 { font-size:17px; }
-.wb-lyrics-tools { gap:7px; }
+.wb-lyrics-tools { gap:7px; flex-wrap:wrap; }
+.wb-lyrics-card .wb-correct { align-self:flex-start; margin:6px 14px; font-size:12px; }
+.wb-lyric-line time { font-size:11px; color:var(--muted); padding-right:5px; font-variant-numeric:tabular-nums; }
 .wb-lyrics-tools .text-button { font-size:11px; }
 .wb-lyrics-card > :is(.wb-version,.wb-hint,.wb-lyric-note) { margin:5px 14px; }
 .wb-lyrics-info { flex:none; padding:12px 17px 4px; }

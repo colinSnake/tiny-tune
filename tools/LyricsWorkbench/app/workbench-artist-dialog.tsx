@@ -2,6 +2,7 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'rea
 import type { SongSummary } from '../src/song-types';
 import { manualVideoArtist, manualVideoTitle, type VideoMetadataOverride } from '../src/video-lyrics';
 import { WorkbenchDialog } from './dialog';
+import { confirmedVideoMetadata } from './workbench-save-confirmation';
 import { songKey } from './song-downloads';
 
 type Names = { title: string; artist: string };
@@ -11,7 +12,7 @@ function preventComposingSubmit(event: KeyboardEvent<HTMLInputElement>) {
 }
 
 export function WorkbenchArtistDialog({ tracks, mode, onConfirm, onDismiss }: {
-  tracks: readonly SongSummary[]; mode: 'save' | 'export';
+  tracks: readonly SongSummary[]; mode: 'save' | 'export' | 'lookup';
   onConfirm: (metadata: ReadonlyMap<string, VideoMetadataOverride>) => void; onDismiss: () => void;
 }) {
   const id = useId();
@@ -21,7 +22,7 @@ export function WorkbenchArtistDialog({ tracks, mode, onConfirm, onDismiss }: {
   }])));
   const valid = tracks.every(track => {
     const { title, artist } = names.get(songKey(track))!;
-    return (title === track.title && !track.videoTitleUncertain || manualVideoTitle(title)) && (track.artist.trim() || manualVideoArtist(artist));
+    return (title === track.title && !track.videoTitleUncertain || manualVideoTitle(title)) && !!manualVideoArtist(artist);
   });
   function update(key: string, field: keyof Names, value: string) {
     setNames(before => new Map(before).set(key, { ...before.get(key)!, [field]: value }));
@@ -31,18 +32,15 @@ export function WorkbenchArtistDialog({ tracks, mode, onConfirm, onDismiss }: {
     if (!valid) return;
     onConfirm(new Map(tracks.map(track => {
       const key = songKey(track), { title, artist } = names.get(key)!;
-      // An untouched upload headline must not override the source's resolved song title.
-      return [key, { ...(!track.artist.trim() ? { manualArtist: manualVideoArtist(artist) } : {}),
-        ...(title === track.title && !track.videoTitleUncertain ? {} : { manualTitle: manualVideoTitle(title) }) }];
+      return [key, confirmedVideoMetadata(track, title, artist)];
     })));
   }
   return <WorkbenchDialog title="确认歌名与歌手" icon="audio" initialFocus={firstInput} onDismiss={onDismiss}
-    description={`共 ${tracks.length} 首。${tracks.length > 4 ? '可向下滚动查看其余歌曲。' : ''}请核对歌名与歌手，补全空白项。修改仅用于本次${mode === 'save' ? '保存' : '下载'}。`}>
+    description={mode === 'lookup' ? '填写实际歌名和演唱者。本次搜索内，查词、保存和下载都会使用修正后的信息。' : `共 ${tracks.length} 首。${tracks.length > 4 ? '可向下滚动查看其余歌曲。' : ''}请核对歌名与歌手，修正识别错误或补全空白项。修改仅用于本次${mode === 'save' ? '保存' : '下载'}。`}>
     <form className="wb-artist-form" onSubmit={confirm}>
       <div className="wb-artist-fields">
         {tracks.map((track, index) => {
           const key = songKey(track), { title, artist } = names.get(key)!;
-          const credited = !!track.artist.trim();
           const titleId = `${id}-title-${index}`, artistId = `${id}-artist-${index}`;
           return <fieldset className="wb-artist-row" key={key}>
             <legend title={track.title}>{track.title}</legend>
@@ -55,8 +53,8 @@ export function WorkbenchArtistDialog({ tracks, mode, onConfirm, onDismiss }: {
               </div>
               <div className="wb-artist-field">
                 <label htmlFor={artistId}>歌手名称</label>
-                <input id={artistId} name={`artist-${index}`} type="text" value={artist} maxLength={120} required={!credited} readOnly={credited}
-                  title={credited ? '保留已识别的演唱者' : undefined} autoComplete="off" placeholder="请输入实际演唱者" aria-invalid={!credited && !!artist && !manualVideoArtist(artist)}
+                <input id={artistId} name={`artist-${index}`} type="text" value={artist} maxLength={120} required
+                  autoComplete="off" placeholder="请输入实际演唱者" aria-invalid={!!artist && !manualVideoArtist(artist)}
                   onKeyDown={preventComposingSubmit} onChange={event => update(key, 'artist', event.currentTarget.value)} />
               </div>
             </div>
@@ -65,7 +63,7 @@ export function WorkbenchArtistDialog({ tracks, mode, onConfirm, onDismiss }: {
       </div>
       <footer className="dialog-actions">
         <button type="button" className="button ghost" onClick={onDismiss}>取消</button>
-        <button type="submit" className="button primary" disabled={!valid}>{mode === 'save' ? '继续保存' : '继续下载'}</button>
+        <button type="submit" className="button primary" disabled={!valid}>{mode === 'lookup' ? '重新查词' : mode === 'save' ? '继续保存' : '继续下载'}</button>
       </footer>
     </form>
   </WorkbenchDialog>;

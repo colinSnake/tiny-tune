@@ -3,10 +3,19 @@ import { manualVideoArtist, manualVideoTitle, type VideoMetadataOverride } from 
 
 export function videoMetadataPayload(track: SongSummary, override?: VideoMetadataOverride) {
   if (track.provider !== 'bilibili-video') return {};
-  const manualArtist = track.artist.trim() ? undefined : manualVideoArtist(override?.manualArtist);
+  const manualArtist = manualVideoArtist(override?.manualArtist);
   const manualTitle = manualVideoTitle(override?.manualTitle);
   return {
     ...(track.videoSearchContext ? { videoSearchContext: track.videoSearchContext } : {}),
+    ...(manualArtist ? { manualArtist } : {}),
+    ...(manualTitle ? { manualTitle } : {}),
+  };
+}
+
+export function confirmedVideoMetadata(track: SongSummary, title: string, artist: string): VideoMetadataOverride {
+  const manualArtist = artist.trim() === track.artist.trim() ? undefined : manualVideoArtist(artist);
+  const manualTitle = title === track.title && !track.videoTitleUncertain ? undefined : manualVideoTitle(title);
+  return {
     ...(manualArtist ? { manualArtist } : {}),
     ...(manualTitle ? { manualTitle } : {}),
   };

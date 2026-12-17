@@ -1,7 +1,7 @@
 import { SongArchivePaths, songBundleStem, songStem } from '../src/song-archive';
 import { validatedLyricKind } from '../src/lyric-quality';
 import type { LyricScript } from '../src/lyric-script';
-import type { SongSummary } from '../src/song-types';
+import { audioMime, originalByteLimit, type SongSummary } from '../src/song-types';
 import type { VideoMetadataOverride } from '../src/video-lyrics';
 import { videoMetadataPayload } from './workbench-save-confirmation';
 import { checked, failure, RequestFailure, type Failure } from './song-requests';
@@ -11,8 +11,13 @@ export const trackPath = (track: SongSummary) => `/api/songs/${track.provider}/$
 export const songDetailPath = (track: SongSummary) => track.videoSearchContext
   ? `${trackPath(track)}?${new URLSearchParams({ videoSearchContext: track.videoSearchContext })}` : trackPath(track);
 export const canDownload = (track: SongSummary) => track.availability === 'ready' || track.availability === 'audio-only';
-const maxSongBytes = 33 * 1024 * 1024;
-export const maxBatchBytes = 160 * 1024 * 1024;
+
+export const maxBatchBytes = 240 * 1024 * 1024;
+const maxBatchTracks = 50;
+
+export function songBatchTimeout(trackCount: number) {
+  return Math.max(180_000, Math.min(maxBatchTracks, trackCount) * 150_000);
+}
 
 type FetchSong = (path: string, init: { method: 'POST'; signal: AbortSignal; headers?: Record<string, string>; body?: string }) => Promise<Response>;
 type ManifestFields = Record<string, unknown>;
@@ -32,13 +37,16 @@ export const songWithManualMetadata = (item: SongSummary, { manualArtist, manual
   ...item, artist: manualArtist ?? item.artist, title: manualTitle ?? item.title,
 });
 
-export async function fetchSongFile(item: SongSummary, signal: AbortSignal, request: FetchSong = fetch, lyricScript?: LyricScript, metadata?: VideoMetadataOverride): Promise<SongFile> {
+export async function fetchSongFile(item: SongSummary, signal: AbortSignal, request: FetchSong = fetch, lyricScript?: LyricScript, metadata?: VideoMetadataOverride,
+  approval?: { timingKey: string; confirmedTimingId: number }): Promise<SongFile> {
   signal.throwIfAborted();
-  if (!canDownload(item)) throw new RequestFailure('这个结果没有可下载的音频。');
+  if (!canDownload(item) && !(approval && item.acceptsTiming)) throw new RequestFailure('这个结果没有可下载的音频。');
+  const format = item.audioFormat ?? 'mp3';
+  const maxSongBytes = (format === 'mp3' ? 32 * 1024 * 1024 : originalByteLimit) + 1024 * 1024;
   const mp3 = item.availability === 'audio-only';
   const type = mp3 ? 'audio/mpeg' : 'application/zip';
   const overrides = mp3 ? videoMetadataPayload(item, metadata) : {};
-  const payload = mp3 ? Object.keys(overrides).length ? overrides : undefined : lyricScript ? { lyricScript } : undefined;
+  const payload = mp3 ? Object.keys(overrides).length ? overrides : undefined : lyricScript || approval ? { lyricScript, ...approval } : undefined;
   const response = await checked(await request(`${trackPath(item)}/${mp3 ? 'mp3' : 'download'}`, { method: 'POST', signal,
     ...(payload ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}) }));
   if (response.headers.get('content-type')?.split(';')[0] !== type) {
@@ -76,6 +84,7 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
     const audioName = audioInfo.file, lyricName = lyricInfo.file;
     const bundleStem = songBundleStem(audioName, lyricName, version);
     if (!bundleStem || typeof audioName !== 'string' || typeof lyricName !== 'string') throw new Error('Invalid files');
+    if (!audioName.endsWith(`.${format}`) || (audioInfo.format !== undefined || format !== 'mp3') && audioInfo.format !== format) throw new Error('Wrong audio format');
     if (version === 2 && (source.provider !== item.provider || source.id !== item.id)) throw new Error('Wrong recording');
     const audioFile = zip.file(audioName), lyricFile = zip.file(lyricName);
     if (!audioFile || !lyricFile) throw new Error('Missing files');
@@ -92,7 +101,7 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
     const kind = validatedLyricKind(lyrics, release.duration);
     // Older bundles did not declare a kind. Current ones must not mislabel timing.
     if (kind !== 'timed' || version === 2 && lyricInfo.kind !== kind) throw new RequestFailure('下载包中的歌词或时码未通过校验。');
-    return { name: `${stem}.zip`, file, audio: new Blob([bytes], { type: 'audio/mpeg' }), bundle: { stem: bundleStem, lyrics, release, source, audioInfo, lyricInfo } };
+    return { name: `${stem}.zip`, file, audio: new Blob([bytes], { type: audioMime[format] }), bundle: { stem: bundleStem, lyrics, release, source, audioInfo, lyricInfo } };
   } catch (error) {
     signal.throwIfAborted();
     if (error instanceof RequestFailure) throw error;
@@ -127,7 +136,7 @@ export async function prepareSongBatch(items: readonly SongSummary[], signal: Ab
       signal.throwIfAborted();
       const bundle = song.bundle;
       const { title, album, artist, releaseId, duration } = bundle?.release ?? song.recording ?? archiveItem;
-      const path = paths.add({ provider: item.provider, album, artist, releaseId }, bundle?.stem ?? songStem(song.recording ?? archiveItem));
+      const path = paths.add({ provider: item.provider, audioFormat: item.audioFormat, album, artist, releaseId }, bundle?.stem ?? songStem(song.recording ?? archiveItem));
       zip.file(path.audio, bytes);
       if (bundle) {
         zip.file(path.lyrics, bundle.lyrics);
@@ -135,7 +144,7 @@ export async function prepareSongBatch(items: readonly SongSummary[], signal: Ab
       }
       manifest.push({ title, artist, album, releaseId, duration,
         source: { ...bundle?.source, provider: item.provider, id: item.id },
-        audio: { ...bundle?.audioInfo, file: path.audio, format: 'mp3' },
+        audio: { ...bundle?.audioInfo, file: path.audio, format: item.audioFormat ?? 'mp3' },
         lyrics: bundle ? { ...bundle.lyricInfo, file: path.lyrics } : null });
       size += song.file.size;
       completed.push({ item, audio: song.audio });

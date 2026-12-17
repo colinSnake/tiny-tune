@@ -1,5 +1,6 @@
 import type { WorkspaceRow } from '../src/workbench';
 import { rowPresentation } from '../src/workbench';
+import { songVariant } from '../src/song-types';
 import { formatTime } from '../src/lrc';
 import { Icon } from './ui';
 import { workbenchSongLabel } from './workbench-reading';
@@ -9,7 +10,12 @@ export function WorkbenchSongRow({ row, selected, checked, busy, playing, downlo
   const view = rowPresentation(row, downloadedKeys);
   const sourceTitle = row.kind === 'song' ? row.track.videoSourceTitle : undefined;
   const label = workbenchSongLabel(row.track, row.kind === 'song' && row.track.provider === 'bilibili-video', sourceTitle);
-  const caption = [label.artist, label.edition, row.kind === 'local' && '本地曲库'].filter(Boolean).join(' · ');
+  const version = row.kind === 'song' ? songVariant(row.track) : undefined;
+  const kind = row.kind === 'song' && row.track.lyricsKind;
+  const caption = [label.artist, version || label.edition, row.kind === 'local' && '本地曲库',
+    row.kind === 'song' && row.track.provider === 'originals' && '授权原档',
+    row.kind === 'song' && row.track.audioFormat?.toUpperCase(),
+    kind && (kind === 'timed' ? '有时码' : '纯文本')].filter(Boolean).join(' · ');
   return <article className={`wb-row${selected ? ' selected' : ''}${checked ? ' checked' : ''}${row.kind === 'local' ? ' is-local' : ''}`}>
     <input className="wb-check" type="checkbox" aria-label={`批量选择《${row.track.title}》`} checked={checked} onChange={onToggle} />
     <button type="button" className="wb-row-main" aria-current={selected ? 'true' : undefined} title={sourceTitle ?? row.track.title} onClick={onSelect}>

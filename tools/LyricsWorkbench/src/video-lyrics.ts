@@ -1,12 +1,13 @@
+import { Converter } from 'opencc-js/t2cn';
 import { parseLrc } from './lrc';
-import { normalize, plainCandidate } from './match';
+import { normalize, plainCandidate, timingFits } from './match';
 import type { Artist, LyricCandidate, LyricResult, Track } from './types';
-import type { SongSummary } from './song-types';
+import { recordingVariant, type SongSummary } from './song-types';
 
 // Credits supplied by video uploaders are lookup hints, not verified release metadata.
 const gem = /^(?:g\.?\s*e\.?\s*m\.?\s*(?:[邓鄧]紫棋)?|[邓鄧]紫棋)$/iu;
 const separator = /\s*[-–—－|｜]\s*/gu;
-const variant = /\b(?:live|cover|mix|remix|edit|version|acoustic|instrumental|karaoke|demo|remaster(?:ed)?)\b|现场|現場|翻唱|伴奏|版本|纯音乐|純音樂/iu;
+const variant = /\b(?:live|cover|mix|remix|edit|version|acoustic|instrumental|karaoke|demo|remaster(?:ed)?)\b|slowed|sped[ -]?up|medley|mashup|concert|unplugged|现场|現場|翻唱|伴奏|版本|纯音乐|純音樂/iu;
 const jay = /^(?:周[杰傑][伦倫]|jay\s+chou|chou,\s*jay)$/iu;
 const zhangJie = /^[张張]杰$/u;
 const eason = /^(?:[陈陳]奕迅|eason\s+chan)$/iu;
@@ -186,12 +187,20 @@ export function videoPostLyricIdentity(raw: string, existingArtist = ''): Pick<T
   if (title && (artist === '周杰伦' || isGem(artist) || labeled && manualVideoArtist(artist))) return { title, artist };
 }
 
+// Script variants only qualify for review. Automatic matches still use the exact metadata.
+let simplified: ReturnType<typeof Converter> | undefined;
+export function lyricNameKey(value: string) {
+  const name = normalize(value);
+  return /\p{Script=Han}/u.test(name) && !/[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(name)
+    ? (simplified ??= Converter({ from: 't', to: 'cn' }))(name) : name;
+}
+
 function sameTitle(title: string, candidate: string) {
-  if (normalize(title) === normalize(candidate)) return true;
+  if (lyricNameKey(title) === lyricNameKey(candidate)) return true;
   // A translated suffix is common in LRCLIB (e.g. “句号 - Full Stop”).
   // Do not treat a live/remix/version label as a translation.
   const bilingual = /^([\p{Script=Han}\d]+)\s+[-–—－]\s+([a-z][a-z\s'’!?,.]{0,60})$/iu.exec(candidate);
-  return !!bilingual && !variant.test(bilingual[2]) && normalize(title) === normalize(bilingual[1]);
+  return !!bilingual && !variant.test(bilingual[2]) && lyricNameKey(title) === lyricNameKey(bilingual[1]);
 }
 
 export function videoLyricQuery(track: Pick<Track, 'title' | 'artist'>) {
@@ -199,7 +208,10 @@ export function videoLyricQuery(track: Pick<Track, 'title' | 'artist'>) {
 }
 
 export function matchesLyricIdentity(track: Track, candidate: LyricCandidate) {
-  return sameTitle(track.title, candidate.title) && normalize(credit(candidate.artist)) === normalize(credit(track.artist));
+  if (!track.artist.trim() || !sameTitle(track.title, candidate.title) ||
+      lyricNameKey(credit(candidate.artist)) !== lyricNameKey(credit(track.artist))) return false;
+  const edition = recordingVariant(candidate.album);
+  return !edition || recordingVariant(track.title) === edition || track.albums.some(album => recordingVariant(album) === edition);
 }
 
 export function matchVideoLyrics(track: Track, candidates: LyricCandidate[]): LyricResult {
@@ -216,4 +228,15 @@ export function matchVideoLyrics(track: Track, candidates: LyricCandidate[]): Ly
   // A close duration can sort the choices, not determine which conflicting words were sung.
   if (!rest.length) return { status: 'plain', candidate: first };
   return { status: 'review', candidates: [first, ...rest].slice(0, 12) };
+}
+
+export function timedCandidates(track: Track, candidates: LyricCandidate[]) {
+  const timed = candidates.filter(c => c.id > 0 && matchesLyricIdentity(track, c) && timingFits(track, c))
+    .sort((a, b) => Math.abs(track.duration! - a.duration!) - Math.abs(track.duration! - b.duration!));
+  const timelines = new Map<string, LyricCandidate>();
+  for (const c of timed) {
+    const key = JSON.stringify(parseLrc(c.synced).cues);
+    if (!timelines.has(key)) timelines.set(key, c);
+  }
+  return [...timelines.values()].slice(0, 12);
 }

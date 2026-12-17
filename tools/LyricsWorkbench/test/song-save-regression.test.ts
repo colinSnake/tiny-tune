@@ -609,7 +609,7 @@ test('manual artists outside the automatic allowlist resume saving and MP3 expor
 });
 
 
-test('manual artists cannot replace an explicitly credited performer in saved files or downloads', async t => {
+test('a confirmed artist edit replaces a parsed performer in saved files and MP3 tags without changing source metadata', async t => {
   const root = await mkdtemp(join(tmpdir(), 'tinytune-manual-credit-protection-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const bvid = 'BV1FPjy6TEiE';
@@ -629,15 +629,16 @@ test('manual artists cannot replace an explicitly credited performer in saved fi
     payload: { manualArtist: 'Taylor Swift' } });
   const saved = await request('save');
   assert.equal(saved.statusCode, 200, saved.body);
-  assert.equal(saved.json().audio, '周杰伦/晴天.mp3');
+  assert.equal(saved.json().audio, 'Taylor Swift/晴天.mp3');
   const exported = await request('mp3');
   assert.equal(exported.statusCode, 200);
   const { parseBuffer } = await import('music-metadata');
   for (const bytes of [await readFile(join(root, saved.json().audio)), exported.rawPayload]) {
-    assert.equal((await parseBuffer(bytes, 'audio/mpeg')).common.artist, '周杰伦');
+    assert.equal((await parseBuffer(bytes, 'audio/mpeg')).common.artist, 'Taylor Swift');
   }
-  assert.deepEqual(queries, ['晴天 周杰伦']);
-  assert.deepEqual(await readdir(root), ['周杰伦']);
+  assert.deepEqual(queries, ['晴天 Taylor Swift']);
+  assert.deepEqual(await readdir(root), ['Taylor Swift']);
+  assert.equal((await discovery.detail(`${bvid}-1`, new AbortController().signal)).track.artist, '周杰伦');
 });
 
 

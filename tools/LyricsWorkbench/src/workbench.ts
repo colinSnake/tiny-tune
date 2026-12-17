@@ -2,7 +2,7 @@ import { lyricText } from './export';
 import { lyricQualityIssue } from './lyric-quality';
 import { candidateResult, normalize, plainCandidate } from './match';
 import { fitsLocalRecording, matchesLocalLyricIdentity, type LocalTrack } from './local-library-types';
-import { rankSongs, type SongSummary, type SongAvailability } from './song-types';
+import { rankSongs, recordingVariant, songVariant, type SongSummary, type SongAvailability } from './song-types';
 import type { ItemState, Track } from './types';
 
 // Choosing content does not establish that another recording's timestamps match.
@@ -15,7 +15,8 @@ export function chooseLyrics(state: ItemState, id?: number, local?: Track) {
   if (original.status === 'missing') return;
   const sameIdentity = !local || matchesLocalLyricIdentity(local, candidate);
   // Video candidates are already screened by song/artist on the server; the default is a preview only.
-  if (local?.id.startsWith('bilibili-video:')) {
+  if (local?.id.startsWith('bilibili-video:') &&
+      (id !== candidate.id || !sameIdentity || original.status !== 'timed' || !fitsLocalRecording(local, candidate))) {
     return { candidate, result: candidateResult(plainCandidate(candidate)), mode: 'plain' as const };
   }
   if (state.status === 'review' && id === undefined && !sameIdentity) return;
@@ -43,9 +44,18 @@ export function workspaceRows(local: LocalTrack[], catalog: Track[], songs: read
       if (previous) { previous.versions.push(track); continue; }
       const row = { key, kind: 'song' as const, track, versions: [track] };
       lyrics.set(identity, row); otherRows.push(row);
-    } else (hasDownloadableAudio(track.availability) ? rows : otherRows).push({ key, kind: 'song', track, versions: [track] });
+    } else (hasDownloadableAudio(track.availability) || track.acceptsTiming ? rows : otherRows).push({ key, kind: 'song', track, versions: [track] });
   }
-  return [...rows, ...otherRows];
+  const requested = recordingVariant(query);
+  // Keep local files visible and sort special versions within each source group.
+  const rank = (row: WorkspaceRow) => {
+    const variant = row.kind === 'song' ? songVariant(row.track) : recordingVariant(row.track.title);
+    const version = variant === requested ? 0 : variant ? 2 : 1;
+    if (row.kind === 'local') return version;
+    if (row.kind === 'song' && (hasDownloadableAudio(row.track.availability) || row.track.acceptsTiming || row.track.provider === 'bilibili-video')) return 3 + version;
+    return 6 + version;
+  };
+  return [...rows, ...otherRows].sort((a, b) => rank(a) - rank(b));
 }
 
 export function localSearchTerms(names: string[]) {
@@ -60,7 +70,7 @@ export function selectionSaveNotice(rows: readonly WorkspaceRow[]) {
   if (count) return `所选结果中 ${count} 项仅提供歌词：如有可保存的歌词，将放入来源歌手的「独立歌词」子目录，不会保存音频。`;
 }
 
-export type RowPresentation = { status: '已下载' | '未下载' | '仅歌词' | '仅试听' | '待核验' | '不可下载'; downloaded: boolean; canDownload: boolean; canPreview: boolean };
+export type RowPresentation = { status: '已下载' | '未下载' | '仅歌词' | '仅试听' | '待核验' | '待配词' | '不可下载'; downloaded: boolean; canDownload: boolean; canPreview: boolean };
 
 export function rowPresentation(row: WorkspaceRow, downloaded: ReadonlySet<string> = new Set()): RowPresentation {
   if (row.kind === 'local') return { status: '已下载', downloaded: true, canDownload: false, canPreview: true };
@@ -68,7 +78,7 @@ export function rowPresentation(row: WorkspaceRow, downloaded: ReadonlySet<strin
   const { availability } = row.track;
   const canDownload = hasDownloadableAudio(availability);
   const isDownloaded = downloaded.has(row.key);
-  const status = isDownloaded ? '已下载' : canDownload ? '未下载' : availability === 'stream-only' ? '仅试听' : availability === 'review' ? '待核验' : '不可下载';
+  const status = isDownloaded ? '已下载' : canDownload ? '未下载' : row.track.acceptsTiming ? '待配词' : availability === 'stream-only' ? '仅试听' : availability === 'review' ? '待核验' : '不可下载';
   return { status, downloaded: isDownloaded, canDownload, canPreview: true };
 }
 

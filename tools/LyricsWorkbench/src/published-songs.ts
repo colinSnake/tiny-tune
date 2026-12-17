@@ -26,7 +26,7 @@ export class PublishedCatalog implements SongCatalog {
 
   private summary(entry: PublishedTrack): SongSummary {
     const { id, title, artist, album, releaseId, duration, aliases } = entry;
-    return { id, title, artist, album, releaseId, duration, aliases, provider: 'artist', availability: 'ready' };
+    return { id, title, artist, album, releaseId, duration, aliases, provider: 'artist', availability: 'ready', acceptsTiming: true };
   }
 
   async search(query: string, signal: AbortSignal) {

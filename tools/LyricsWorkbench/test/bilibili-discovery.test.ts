@@ -272,5 +272,7 @@ test('李荣浩分集从搜索结果进入右侧查词，用仅歌名查询找�
   assert.equal(result.status, 'plain');
   assert.equal(result.candidate.id, 41);
   assert.equal(result.candidate.synced, '');
+  assert.match(lookup.json().timingNote, /时长或时间轴/);
+  assert.equal(lookup.json().timingKey, undefined);
   assert.deepEqual(calls.filter(call => call.q !== '李荣浩' && !call.query), [{ q: '李白 李荣浩' }, { track_name: '李白', artist_name: '李荣浩' }, { q: '李白' }]);
 });

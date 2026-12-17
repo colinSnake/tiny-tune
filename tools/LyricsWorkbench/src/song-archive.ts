@@ -6,7 +6,7 @@ const pathKey = (value: string) => value.normalize('NFKC').toLowerCase();
 const safePart = (value: string) => value.length > 0 && !/^[. ]|[. ]$|[\x00-\x1f\x7f<>:"/\\|?*]/.test(value) &&
   !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value);
 
-type ReleaseFields = Pick<SongSummary, 'provider' | 'releaseId' | 'album' | 'artist'>;
+type ReleaseFields = Pick<SongSummary, 'provider' | 'releaseId' | 'album' | 'artist' | 'audioFormat'>;
 export const songTitleStem = (title: string) => portableFilenameStem(title) || '未命名歌曲';
 export const songStem = (track: Pick<SongSummary, 'artist' | 'title'>) =>
   portableFilenameStem([track.artist, track.title].filter(Boolean).join(' - ')) || '未命名歌曲';
@@ -36,7 +36,7 @@ export class SongArchivePaths {
       }
     }
     const basename = this.reserve(this.usedSongs, `${directory}/${portableFilenameStem(name) || '未命名歌曲'}`);
-    return { audio: `${basename}.mp3`, lyrics: `${basename}.lrc` };
+    return { audio: `${basename}.${track.audioFormat ?? 'mp3'}`, lyrics: `${basename}.lrc` };
   }
 
   private reserve(used: Set<string>, base: string) {
@@ -48,9 +48,10 @@ export class SongArchivePaths {
 }
 
 export function songBundleStem(audio: unknown, lyrics: unknown, version: number): string | undefined {
-  if (typeof audio !== 'string' || !audio.endsWith('.mp3') || lyrics !== `${audio.slice(0, -4)}.lrc`) return;
+  if (typeof audio !== 'string' || !(version === 2 ? /\.(?:mp3|m4a|flac)$/ : /\.mp3$/).test(audio) || lyrics !== `${audio.slice(0, audio.lastIndexOf('.'))}.lrc`) return;
   const parts = audio.split('/');
   if ((version === 1 ? parts.length !== 1 : parts.length !== 2 && parts.length !== 3) || !parts.every(safePart)) return;
-  const stem = parts[parts.length - 1].slice(0, -4);
+  const name = parts[parts.length - 1];
+  const stem = name.slice(0, name.lastIndexOf('.'));
   if (safePart(stem)) return stem;
 }

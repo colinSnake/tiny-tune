@@ -117,11 +117,16 @@ test('Fastify preserves retry timing and upstream failures', async () => {
 
 test('Fastify serves Vite modules and the API on the same development origin', async (t) => {
   const fixture = testSources();
+  const developmentCacheDir = await mkdtemp(join(tmpdir(), 'tinytune-vite-test-'));
   const server = await createServer({
     sources: fixture.sources,
     developmentRoot: fileURLToPath(new URL('..', import.meta.url)),
+    developmentCacheDir,
   });
-  t.after(() => server.close());
+  t.after(async () => {
+    await server.close();
+    await rm(developmentCacheDir, { recursive: true, force: true });
+  });
   const origin = await server.listen({ host: '127.0.0.1', port: 0 });
   const request = (pathname: string, init?: RequestInit) => fetch(new URL(pathname, origin), {
     ...init, signal: AbortSignal.timeout(5_000),
@@ -207,6 +212,7 @@ test('Fastify serves the local-only interface font without exposing a filesystem
   const server = await createServer({
     sources: testSources().sources,
     localFontPath: fontPath,
+    developmentCacheDir: join(directory, 'vite'),
     developmentRoot: fileURLToPath(new URL('..', import.meta.url)),
   });
   try {

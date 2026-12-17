@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { videoMetadataPayload, videoArtistRequests } from '../app/workbench-save-confirmation';
+import { confirmedVideoMetadata, videoMetadataPayload, videoArtistRequests } from '../app/workbench-save-confirmation';
 import type { WorkspaceRow } from '../src/workbench';
 
 const videoRow = (id: string, title: string, artist = ''): Extract<WorkspaceRow, { kind: 'song' }> => ({
@@ -9,9 +9,13 @@ const videoRow = (id: string, title: string, artist = ''): Extract<WorkspaceRow,
   versions: [],
 });
 
-test('search context is sent for video results and cannot override credited artists', () => {
+test('confirmed artist edits override parsed credits while unchanged credits stay untouched', () => {
   const track = { ...videoRow('BV1FPjy6TEiE-1', 'Love Story', 'Taylor Swift').track, videoSearchContext: 'fixture' };
-  assert.deepEqual(videoMetadataPayload(track, { manualArtist: 'Another Artist' }), { videoSearchContext: 'fixture' });
+  assert.deepEqual(confirmedVideoMetadata(track, track.title, track.artist), {});
+  assert.deepEqual(confirmedVideoMetadata(track, track.title, 'Another Artist'), { manualArtist: 'Another Artist' });
+  assert.deepEqual(videoMetadataPayload(track), { videoSearchContext: 'fixture' });
+  assert.deepEqual(videoMetadataPayload(track, { manualArtist: 'Another Artist' }),
+    { videoSearchContext: 'fixture', manualArtist: 'Another Artist' });
   assert.deepEqual(videoMetadataPayload({ ...track, provider: 'jamendo' }), {});
   assert.deepEqual(videoMetadataPayload({ ...track, artist: '' }, { manualArtist: ' Taylor Swift ' }),
     { videoSearchContext: 'fixture', manualArtist: 'Taylor Swift' });
@@ -65,7 +69,7 @@ test('the artist dialog uses a border-only input focus cue and readable primary 
 });
 
 
-test('review includes all six song fields and protects already-credited artists', async () => {
+test('review includes all six song fields and keeps every artist name editable', async () => {
   const { createElement } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { WorkbenchArtistDialog } = await import('../app/workbench-artist-dialog');
@@ -75,10 +79,11 @@ test('review includes all six song fields and protects already-credited artists'
     tracks, mode: 'save', onConfirm: () => {}, onDismiss: () => {},
   }));
   assert.match(html, /共 6 首/);
+  assert.match(html, /修正识别错误或补全空白项/);
   assert.equal((html.match(/name="title-/g) ?? []).length, 6);
   assert.equal((html.match(/name="artist-/g) ?? []).length, 6);
   const artists = html.match(/<input[^>]*name="artist-[^>]*>/g) ?? [];
-  assert.ok(artists.slice(0, 4).every(input => /readonly/i.test(input) && input.includes('value="李健"')));
+  assert.ok(artists.slice(0, 4).every(input => !/readonly/i.test(input) && input.includes('value="李健"')));
   assert.ok(artists.slice(4).every(input => !/readonly/i.test(input)));
   assert.match(html, /value="当你老了"/);
 });

@@ -12,7 +12,8 @@ import { songStem, songTitleStem, SongArchivePaths } from './song-archive';
 import { mp3Payload } from './song-metadata';
 import type { VideoSaveTargets } from './local-library-types';
 import { SongError } from './songs';
-import type { SongDetail } from './song-types';
+import { inspectOriginal } from './original-audio';
+import { originalByteLimit, type AudioFormat, type SongDetail } from './song-types';
 
 const fileKey = (name: string) => name.normalize('NFC').toLowerCase();
 const isExists = (error: unknown) => (error as NodeJS.ErrnoException).code === 'EEXIST';
@@ -86,7 +87,7 @@ async function publish(dir: Directory, files: { name: string; data: string | Buf
 }
 
 async function inspectSong(dir: Directory, folders: string[], stem: string, sidecar: ((audio: Buffer) => string | undefined) | undefined, loadAudio: () => Promise<Buffer>,
-  verifyAudio = false): Promise<SongLocalSaveResult | 'different' | undefined> {
+  verifyAudio = false, format: AudioFormat = 'mp3', duration?: number): Promise<SongLocalSaveResult | 'different' | undefined> {
   const stemKey = fileKey(stem);
   const siblings = (await readdir(dir.directory, { withFileTypes: true })).filter(entry => {
     const ext = extname(entry.name);
@@ -96,7 +97,7 @@ async function inspectSong(dir: Directory, folders: string[], stem: string, side
   const sidecars = siblings.filter(entry => extname(entry.name).toLowerCase() === '.lrc');
   if (!recordings.length && !sidecars.length) return;
   const [recording] = recordings;
-  if (recordings.length !== 1 || !recording.isFile() || extname(recording.name).toLowerCase() !== '.mp3' ||
+  if (recordings.length !== 1 || !recording.isFile() || extname(recording.name).toLowerCase() !== `.${format}` ||
       sidecars.length > 1 || sidecars.some(entry => !entry.isFile())) return { status: 'conflict' };
   const relativeAudio = [...folders, recording.name].join('/');
   const existing: SongLocalSaveResult = { status: 'exists', audio: relativeAudio };
@@ -116,7 +117,7 @@ async function inspectSong(dir: Directory, folders: string[], stem: string, side
     const same = (stat: typeof original) => stat.isFile() && stat.dev === original.dev && stat.ino === original.ino &&
       stat.size === original.size && stat.mtimeNs === original.mtimeNs && stat.ctimeNs === original.ctimeNs;
     if (!original.isFile()) return { status: 'conflict' };
-    if (original.size > BigInt(maxAudioBytes + 3 * 1024 * 1024)) {
+    if (original.size > BigInt(format === 'mp3' ? maxAudioBytes + 3 * 1024 * 1024 : originalByteLimit)) {
       return !verifyAudio && previous?.kind === 'timed' ? { ...existing, lyricsKind: 'protected' } : { status: 'conflict' };
     }
     const bytes = Buffer.alloc(Number(original.size));
@@ -128,18 +129,18 @@ async function inspectSong(dir: Directory, folders: string[], stem: string, side
     }
     if (!same(await lstat(path, { bigint: true }))) return { status: 'conflict' };
     if (previous?.kind === 'timed') {
-      const actual = mp3Duration(bytes);
+      const actual = duration ?? mp3Duration(bytes);
       if (actual === null || lyricQualityIssue(previous.text, actual, 0)) existing.lyricsKind = 'protected';
     }
     if (!verifyAudio && lyricName) return existing; // A repeat save never downloads an already paired recording.
     const loaded = await loadAudio();
-    const audio = mp3Payload(loaded);
+    const audio = format === 'mp3' ? mp3Payload(loaded) : loaded;
     // Match encoded audio only; equal metadata or duration does not identify a recording.
     if (!same(await lstat(path, { bigint: true }))) return { status: 'conflict' };
-    if (!audio.length || !mp3Payload(bytes).equals(audio)) return 'different';
+    if (!audio.length || !(format === 'mp3' ? mp3Payload(bytes) : bytes).equals(audio)) return 'different';
     const text = !lyricName && sidecar?.(loaded);
     if (!text) return existing;
-    const name = `${recording.name.slice(0, -4)}.lrc`;
+    const name = `${recording.name.slice(0, -format.length - 1)}.lrc`;
     const written = await publish(dir, [{ name, data: text }], async () => {
       if (!same(await lstat(path, { bigint: true }))) throw new SongError('音频已变化，未补写歌词。', 409);
     });
@@ -148,20 +149,30 @@ async function inspectSong(dir: Directory, folders: string[], stem: string, side
 }
 
 export async function saveSongLocally(root: string, track: SongDetail, source: Buffer | (() => Promise<Buffer>), legacyVideoTitle?: string,
-  lyricScript: LyricScript = defaultLyricScript, videoTargets?: VideoSaveTargets): Promise<SongLocalSaveResult> {
+  lyricScript: LyricScript = defaultLyricScript, videoTargets?: VideoSaveTargets, signal = new AbortController().signal): Promise<SongLocalSaveResult> {
+  const format = track.audioFormat ?? 'mp3';
+  const raw = format !== 'mp3';
   const directoryArtist = track.artist.trim();
   if (track.provider === 'bilibili-video' && (!directoryArtist || !track.title.trim())) throw new SongError('未能可靠识别这条投稿的歌手和歌名，请选择署名清楚的单曲或分集，未创建未知歌手目录。', 409);
   const invalid = () => new SongError('此录音未通过下载验证。', 409);
-  const validated = (audio: Buffer) => { if (!audio.length || audio.length > maxAudioBytes) throw invalid(); return audio; };
+  const validated = (audio: Buffer) => { if (!audio.length || audio.length > (raw ? originalByteLimit : maxAudioBytes)) throw invalid(); return audio; };
   if (track.availability !== 'ready' && track.availability !== 'audio-only' || track.availability === 'ready' && !track.lyrics?.text.trim()) throw invalid();
   if (Buffer.isBuffer(source)) validated(source);
   const text = track.lyrics?.text ?? '';
   const payload = track.lyrics && Buffer.byteLength(text) <= maxLyricsBytes &&
     (track.lyrics.kind !== 'timed' || track.availability === 'ready' && track.duration > 0)
     ? prepareLyricPayload(text, track.duration, lyricScript, track.lyrics.kind, 0.5) : undefined;
+  const approvedDuration = track.lyrics?.duration;
+  const mismatch = () => new SongError('所选时码未通过实际音频核对，未写入。请重新选择同版歌词。', 409);
+  if ((raw || approvedDuration !== undefined) && payload?.kind !== 'timed') throw mismatch();
+  let originalDuration: number | undefined;
   const sidecar = payload?.kind === 'timed' ? (audio: Buffer) => {
-    const actual = mp3Duration(audio);
-    if (actual === null || lyricQualityIssue(payload.text, actual, 0)) return;
+    const actual = originalDuration ?? mp3Duration(audio);
+    if (actual === null || approvedDuration !== undefined && Math.abs(approvedDuration - actual) > 2 ||
+        lyricQualityIssue(payload.text, actual, 0)) {
+      if (raw || approvedDuration !== undefined) throw mismatch();
+      return;
+    }
     return payload.text;
   } : undefined;
   const report = (result: SongLocalSaveResult): SongLocalSaveResult => result.lyrics && payload?.kind === 'timed' && (result.status === 'saved' || result.status === 'lyrics-added')
@@ -169,6 +180,10 @@ export async function saveSongLocally(root: string, track: SongDetail, source: B
     : result.audio && !result.lyrics && track.lyrics ? { ...result, lyricsIssue: 'unsynced' } : result;
   let downloading: Promise<Buffer> | undefined;
   const loadAudio = () => downloading ??= (typeof source === 'function' ? source().then(validated) : Promise.resolve(source));
+  if (raw) {
+    originalDuration = (await inspectOriginal(await loadAudio(), track, signal)).duration;
+    sidecar?.(await loadAudio());
+  }
   const conflict = { status: 'conflict' as const };
   const complete = (result: SongLocalSaveResult | 'different' | undefined) => report(result && result !== 'different' ? result : conflict);
   if (videoTargets?.conflict) return conflict;
@@ -201,31 +216,32 @@ export async function saveSongLocally(root: string, track: SongDetail, source: B
   if (track.provider !== 'bilibili-video' && track.releaseId && album) folders.push(album);
   const legacyStem = legacyVideoTitle !== undefined ? songTitleStem(legacyVideoTitle) : previousStem;
   const old = new SongArchivePaths().add(directoryTrack, legacyStem).audio.split('/');
-  const oldStem = old.pop()!.slice(0, -4);
-  const verifyAudio = track.provider === 'bilibili-video';
+  const oldStem = old.pop()!.slice(0, -format.length - 1);
+  const verifyAudio = raw || track.provider === 'bilibili-video';
   const target = await openDirectory(base, folders, false);
   if (target) {
     // Existing downloads keep the spelling and location the user already has.
     for (const name of new Set([stem, previousStem])) {
-      const existing = await inspectSong(target, folders, name, sidecar, loadAudio, verifyAudio);
+      const existing = await inspectSong(target, folders, name, sidecar, loadAudio, verifyAudio, format, originalDuration);
       if (existing) return complete(existing);
     }
   }
   if (old.join('/') !== folders.join('/') || oldStem !== stem && oldStem !== previousStem) {
     const oldDirectory = await openDirectory(base, old, false);
     if (oldDirectory) {
-      const existing = await inspectSong(oldDirectory, old, oldStem, sidecar, loadAudio, verifyAudio);
+      const existing = await inspectSong(oldDirectory, old, oldStem, sidecar, loadAudio, verifyAudio, format, originalDuration);
       if (existing) return complete(existing);
     }
   }
   const audio = await loadAudio();
-  const directory = await openDirectory(base, folders, true);
-  const files: { name: string; data: string | Buffer }[] = [{ name: `${stem}.mp3`, data: audio }];
   const lyrics = sidecar?.(audio);
+  const directory = await openDirectory(base, folders, true);
+  const files: { name: string; data: string | Buffer }[] = [{ name: `${stem}.${format}`, data: audio }];
   if (lyrics) files.push({ name: `${stem}.lrc`, data: lyrics });
+  signal.throwIfAborted();
   const written = await publish(directory!, files);
-  if (!written) return complete(await inspectSong(directory!, folders, stem, sidecar, loadAudio, verifyAudio));
-  return report({ status: 'saved', audio: [...folders, `${stem}.mp3`].join('/'), ...(lyrics ? { lyrics: [...folders, `${stem}.lrc`].join('/') } : {}) });
+  if (!written) return complete(await inspectSong(directory!, folders, stem, sidecar, loadAudio, verifyAudio, format, originalDuration));
+  return report({ status: 'saved', audio: [...folders, `${stem}.${format}`].join('/'), ...(lyrics ? { lyrics: [...folders, `${stem}.lrc`].join('/') } : {}) });
 }
 
 export async function saveLyricsLocally(root: string, track: { title: string; artist: string; duration?: number | null }, text: string, version?: string,

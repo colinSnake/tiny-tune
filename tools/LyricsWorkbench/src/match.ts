@@ -24,18 +24,39 @@ export function plainCandidate(candidate: LyricCandidate): LyricCandidate {
   return { ...candidate, synced: '', plain };
 }
 
+export function timingFits(track: Track, candidate: LyricCandidate) {
+  return track.duration !== null && candidate.duration !== null && Math.abs(track.duration - candidate.duration) <= 2 &&
+    candidateResult(candidate).status === 'timed' && !lyricQualityIssue(candidate.synced, track.duration, 0);
+}
+
 export function matchLyrics(track: Track, candidates: LyricCandidate[]): LyricResult {
   const albums = new Set(track.albums.map(normalize).filter(Boolean));
-  const eligible = candidates.map(candidate => ({ candidate, result: candidateResult(candidate) }))
-    .filter(entry => entry.result.status !== 'missing');
+  const eligible = candidates.map(candidate => {
+    const result = candidateResult(candidate);
+    const compatible = track.duration !== null && candidate.duration !== null && Math.abs(track.duration - candidate.duration) <= 2 &&
+      (result.status !== 'timed' || !lyricQualityIssue(candidate.synced, track.duration, 0));
+    return { candidate, result, compatible, timedFit: compatible && result.status === 'timed' };
+  }).filter(entry => entry.result.status !== 'missing');
   if (!eligible.length) return { status: 'missing' };
-  const exact = eligible.filter(({ candidate: c, result }) =>
+  const exact = eligible.filter(({ candidate: c, compatible }) =>
     normalize(c.title) === normalize(track.title) && normalize(c.artist) === normalize(track.artist) &&
-    track.duration !== null && c.duration !== null && Math.abs(track.duration - c.duration) <= 2 &&
-    (!albums.size || !c.album || albums.has(normalize(c.album))) &&
-    (result.status !== 'timed' || !lyricQualityIssue(c.synced, track.duration, 0)));
-  const sameAlbum = exact.filter(({ candidate: c }) => albums.has(normalize(c.album)));
-  const best = sameAlbum.length ? sameAlbum : exact;
+    compatible && (!albums.size || !c.album || albums.has(normalize(c.album))));
+  // A text-only hit must not hide a compatible timeline from a different query.
+  // Conflicting timelines are still reviewed, never resolved by provider order.
+  const timed = exact.filter(entry => entry.result.status === 'timed');
+  const pool = timed.length ? timed : exact;
+  const sameAlbum = pool.filter(({ candidate: c }) => albums.has(normalize(c.album)));
+  const best = sameAlbum.length ? sameAlbum : pool;
+  const review = eligible.sort((a, b) => Number(b.timedFit) - Number(a.timedFit));
+  const firstTimed = best.find(entry => entry.result.status === 'timed');
+  const conflictingText = firstTimed && exact.some(entry => {
+    if (entry.result.status !== 'plain' || sameAlbum.length && !albums.has(normalize(entry.candidate.album))) return false;
+    const words = firstTimed.candidate.plain || parseLrc(firstTimed.candidate.synced).cues.flatMap(cue => cue.lines).join('\n');
+    return parseLrc(entry.result.candidate.plain).plain !== parseLrc(words).plain;
+  });
+  if (conflictingText || !timed.length && review[0].timedFit) {
+    return { status: 'review', candidates: review.map(({ candidate }) => candidate) };
+  }
   if (best.length) {
     const [first] = best;
     const signatures = new Set(best.map(({ result }) => {
@@ -45,5 +66,5 @@ export function matchLyrics(track: Track, candidates: LyricCandidate[]): LyricRe
     }));
     if (signatures.size === 1) return first.result;
   }
-  return { status: 'review', candidates: eligible.map(({ candidate }) => candidate) };
+  return { status: 'review', candidates: review.map(({ candidate }) => candidate) };
 }

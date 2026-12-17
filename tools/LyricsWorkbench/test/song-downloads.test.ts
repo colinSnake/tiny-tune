@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import JSZip from 'jszip';
-import { fetchSongFile, prepareSongBatch } from '../app/song-downloads';
+import { fetchSongFile, maxBatchBytes, prepareSongBatch, songBatchTimeout } from '../app/song-downloads';
 import { SongArchivePaths } from '../src/song-archive';
 import type { SongSummary } from '../src/song-types';
 
@@ -35,6 +35,35 @@ test('下载使用原有 MP3 和 ZIP 路由，直接复用文件中的音频供�
   assert.equal(full.name, '夜班 - 月半小夜曲.zip');
   assert.deepEqual(new Uint8Array(await full.audio.arrayBuffer()), mp3);
   await assert.rejects(fetchSongFile(song, signal, async () => reply('error', 'text/plain')), /MP3/);
+});
+
+test('批量处理 7 首时，超时预算覆盖逐首下载且单批不超过 50 首', () => {
+  assert.equal(songBatchTimeout(1), 180_000);
+  assert.equal(songBatchTimeout(7), 1_050_000);
+  assert.equal(songBatchTimeout(50), 7_500_000);
+  assert.equal(songBatchTimeout(51), songBatchTimeout(50));
+});
+
+test('批量 ZIP 容量足以容纳 7 首各自达到音频和歌词大小上限的歌曲', () => {
+  const sevenMaxSizedSongs = 7 * (33 * 1024 * 1024 + 256 * 1024);
+  assert.ok(maxBatchBytes >= sevenMaxSizedSongs);
+});
+
+test('选中 7 首会逐首下载并全部写入同一个 ZIP', async () => {
+  const songs = Array.from({ length: 7 }, (_, index) => ({ ...song, id: `fixture-${index + 1}`, title: `歌曲 ${index + 1}` }));
+  const requested: string[] = [];
+  const result = await prepareSongBatch(songs, signal, () => {}, async url => {
+    requested.push(url.split('/').at(-2)!);
+    return reply(mp3, 'audio/mpeg');
+  });
+
+  assert.deepEqual(requested, songs.map(item => item.id));
+  assert.deepEqual(result.completed.map(({ item }) => item), songs);
+  assert.deepEqual(result.remaining, []);
+  const archive = await JSZip.loadAsync(await result.archive!.arrayBuffer(), { checkCRC32: true });
+  const manifest = JSON.parse(await archive.file('manifest.json')!.async('string'));
+  assert.equal(manifest.tracks.length, 7);
+  assert.ok(manifest.tracks.every((track: { audio: { file: string } }) => archive.file(track.audio.file)));
 });
 
 test('批量逐个处理，去重并跳过不可下载项，保留 ZIP 里的同版本歌词及署名', async () => {

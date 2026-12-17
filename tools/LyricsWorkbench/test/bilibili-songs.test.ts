@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
-import { BilibiliCatalog, BilibiliMedia, bilibiliReleases } from '../src/bilibili-songs';
+import { BilibiliCatalog, BilibiliMedia, bilibiliReleases, checkSourceAudio } from '../src/bilibili-songs';
 import { createServer } from '../src/server';
 import { JamendoCatalog, SongError } from '../src/songs';
 import type { SongSummary } from '../src/song-types';
@@ -12,7 +12,28 @@ import type { SongSummary } from '../src/song-types';
 const hash = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const source = 'https://www.bilibili.com/video/BV1QE421w7GX/';
 const id = '1619745690';
-const recording = Buffer.from('approved original input fixture');
+// Synthetic MP4 track metadata for the mock decoder, with independently sized media samples.
+function sourceFixture(kbps: number) {
+  const word = (value: number) => { const data = Buffer.alloc(4); data.writeUInt32BE(value); return data; };
+  const box = (name: string, ...parts: Buffer[]) => {
+    const data = Buffer.concat(parts);
+    return Buffer.concat([word(8 + data.length), Buffer.from(name), data]);
+  };
+  const sample = box('mp4a', Buffer.alloc(16), word(2 * 65536 + 16), word(0), word(44100 * 65536));
+  const desc = box('stsd', word(0), word(1), sample);
+  const sizes = box('stsz', word(0), word(kbps * 125), word(3));
+  const media = box('mdia', box('mdhd', Buffer.alloc(12), word(1000), word(3000), word(0)),
+    box('hdlr', Buffer.alloc(8), Buffer.from('soun'), Buffer.alloc(12)), box('minf', box('stbl', desc, sizes)));
+  return Buffer.concat([box('ftyp', Buffer.from('M4A '), word(0)), box('moov', box('trak', box('tkhd', Buffer.alloc(84)), media)),
+    box('mdat', Buffer.alloc(kbps * 375))]);
+}
+const recording = sourceFixture(160);
+
+test('源音轨按音频采样数据筛选，容器填充和导出码率不能提高实测值', async () => {
+  await checkSourceAudio(sourceFixture(128));
+  await assert.rejects(checkSourceAudio(Buffer.concat([sourceFixture(96), Buffer.alloc(60_000)])), /96 kbps.*低于 128/);
+  await assert.rejects(checkSourceAudio(Buffer.from('invalid')), /源音轨/);
+});
 const frame = Buffer.alloc(417);
 frame.set([0xff, 0xfb, 0x90, 0x64]);
 const audio = Buffer.concat(Array.from({ length: 115 }, () => frame));
@@ -29,14 +50,14 @@ async function setup(t: TestContext, change: { badProject?: boolean; badAudio?: 
     assert.deepEqual(args.slice(-2), ['--', ${JSON.stringify(source)}]);
     assert(args.includes('--ignore-config') && args.includes('--no-plugin-dirs'));
     assert(args.includes('30280[protocol=https][vcodec=none]'));
-    process.stdout.write(Buffer.from(${JSON.stringify(change.badAudio ? 'different upstream recording' : recording.toString())}));
+    process.stdout.write(Buffer.from(${JSON.stringify(change.badAudio ? 'AAAA' : recording.toString('base64'))}, 'base64'));
   `);
   await command(ffmpeg, `
     const assert = require('node:assert/strict');
     assert(process.argv.includes('libmp3lame'));
     assert.equal(process.argv[process.argv.indexOf('-q:a') + 1], '0');
     assert(!process.argv.includes('-b:a'), 'do not force a lossy 128 kbps bottleneck');
-    assert.equal(require('node:fs').readFileSync(0, 'utf8'), ${JSON.stringify(recording.toString())});
+    assert.equal(require('node:fs').readFileSync(0).toString('base64'), ${JSON.stringify(recording.toString('base64'))});
     process.stdout.write(Buffer.from(${JSON.stringify((change.shortMp3 ? audio.subarray(0, frame.length * 4) : audio).toString('base64'))}, 'base64'));
   `);
   const release = { ...bilibiliReleases[0], duration: 3, audioHash: hash(recording), projectHash: hash(project),
@@ -110,14 +131,14 @@ test('普通 MP3 转码只允许指定的 B 站分集和 HTTPS 音轨，并验�
     assert(args.includes('--no-cookies') && args.includes('--no-cookies-from-browser'));
     assert.deepEqual(args[args.indexOf('-f') + 1].split('/'),
       ['30280', '30232', '30216'].map(id => id + '[protocol=https][vcodec=none]'));
-    process.stdout.write(Buffer.from(${JSON.stringify(recording.toString())}));
+    process.stdout.write(Buffer.from(${JSON.stringify(recording.toString('base64'))}, 'base64'));
   `, { mode: 0o700 });
   await writeFile(ffmpeg, `#!${process.execPath}
     const assert = require('node:assert/strict');
     const args = process.argv.slice(2);
     assert.equal(args[args.indexOf('-q:a') + 1], '0');
     assert(!args.includes('-b:a'), 'do not force a lossy 128 kbps bottleneck');
-    assert.equal(require('node:fs').readFileSync(0, 'utf8'), ${JSON.stringify(recording.toString())});
+    assert.equal(require('node:fs').readFileSync(0).toString('base64'), ${JSON.stringify(recording.toString('base64'))});
     process.stdout.write(Buffer.from(${JSON.stringify(audio.toString('base64'))}, 'base64'));
   `, { mode: 0o700 });
   const media = new BilibiliMedia({ ytDlp, ffmpeg });
