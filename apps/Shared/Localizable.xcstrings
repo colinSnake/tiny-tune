@@ -541,6 +541,16 @@
         }
       }
     },
+    "Choose Another Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择其他文件夹"
+          }
+        }
+      }
+    },
     "Choose Folder" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1480,6 +1490,16 @@
         }
       }
     },
+    "Reconnect and Update Library" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重连并更新曲库"
+          }
+        }
+      }
+    },
     "Reconnect Source" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1576,6 +1596,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "移除来源？"
+          }
+        }
+      }
+    },
+    "Renew Access Only" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仅恢复访问"
           }
         }
       }
@@ -1972,6 +2002,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此文件夹与已有来源重叠。请重新扫描已有来源。"
+          }
+        }
+      }
+    },
+    "This is the original folder. Renew access only to keep the current library unchanged." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已确认是原文件夹。选择「仅恢复访问」会保留当前曲库，不应用上面的扫描结果。"
           }
         }
       }

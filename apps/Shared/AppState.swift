@@ -24,6 +24,10 @@ struct ImportFlow: Identifiable {
     }
 
     var scanning: Bool { draft == nil && error == nil }
+    var canRenewAccess: Bool {
+        guard let replaces, let draft, let change else { return false }
+        return draft.replaces == replaces && change.reconnect == nil && !restoringRemoved && !requiresRescan
+    }
     var canCommit: Bool {
         guard draft != nil, let change, !requiresRescan else { return false }
         if restoringRemoved { return !selectedRecovery.isEmpty }
@@ -129,7 +133,9 @@ final class AppState {
         selectionTarget = target
         choosingFolder = true
         #if os(macOS)
-        showMacPicker()
+        // Finish the button event (or the previous sheet's dismissal) before
+        // asking AppKit to attach another sheet.
+        DispatchQueue.main.async { [weak self] in self?.showMacPicker() }
         #endif
     }
 
@@ -260,8 +266,12 @@ final class AppState {
         scheduleCacheCleanup()
     }
 
-    func confirm() {
+    func confirm() { commit(onlyRenewAccess: false) }
+    func renewAccess() { commit(onlyRenewAccess: true) }
+
+    private func commit(onlyRenewAccess: Bool) {
         guard let library, let flow, let draft = flow.draft, let change = flow.change, flow.canCommit, !flow.committing else { return }
+        guard !onlyRenewAccess || flow.canRenewAccess else { return }
         let recover = flow.restoringRemoved ? flow.recoveryPaths : nil
         let accepted = recover ?? change.accepted
         let missing = change.missing
@@ -272,12 +282,16 @@ final class AppState {
             do {
                 try await Task.detached(priority: .userInitiated) {
                     let lease = try FolderAccess.open(draft.source.bookmark)
+                    if onlyRenewAccess { return }
                     try AudioScanner.verifyMissing(missing, in: lease)
                     try await AudioScanner.verifyUnplayable(unplayable, in: lease)
                     try AudioScanner.verifyAccepted(draft, paths: accepted, in: lease)
                 }.value
                 let result: LibraryChanges
-                if let recover { result = try await library.restoreExcludedChanges(recover, from: draft) }
+                if onlyRenewAccess {
+                    guard let id = flow.replaces else { throw FolderError.wrongSource }
+                    result = try await library.renewAccess(to: id, with: draft.source)
+                } else if let recover { result = try await library.restoreExcludedChanges(recover, from: draft) }
                 else { result = try await library.confirmChanges(draft) }
                 await apply(result)
                 self.flow = nil
@@ -495,7 +509,10 @@ extension AppState {
             if response == .OK, let url = panel.url { receiveSelection(.success(url)) }
             else { choosingFolder = false; selectionTarget = nil }
         }
-        if let window = NSApp.keyWindow { panel.beginSheetModal(for: window, completionHandler: completion) }
+        // During a sheet transition the key window can still be the outgoing sheet.
+        let host = NSApp.keyWindow?.sheetParent ?? NSApp.mainWindow ?? NSApp.keyWindow
+            ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
+        if let host { panel.beginSheetModal(for: host, completionHandler: completion) }
         else { panel.begin(completionHandler: completion) }
     }
 }

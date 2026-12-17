@@ -50,6 +50,7 @@ struct TinytuneApp: App {
 private struct Root: View {
     @Bindable var app: AppState
     @Environment(\.scenePhase) private var scenePhase
+    @State private var chooseAfterDismissal = false
 
     var body: some View {
         #if os(macOS)
@@ -68,10 +69,19 @@ private struct Root: View {
                 if scenePhase == .active { app.verifySources() }
                 else if scenePhase == .background { app.player.checkpoint() }
             }
-            .sheet(isPresented: Binding(get: { app.flow != nil }, set: { if !$0 { app.cancelFlow() } }), onDismiss: app.cancelFlow) {
-                ImportSheet(app: app)
-                    .environment(\.locale, AppLanguage.locale)
-                    .tint(TuneTheme.accent)
+            .sheet(isPresented: Binding(get: { app.flow != nil }, set: { if !$0 { app.cancelFlow() } }), onDismiss: {
+                // Wait until the review sheet has fully closed before presenting the picker.
+                if chooseAfterDismissal {
+                    chooseAfterDismissal = false
+                    app.choose()
+                }
+            }) {
+                ImportSheet(app: app) {
+                    chooseAfterDismissal = true
+                    app.cancelFlow()
+                }
+                .environment(\.locale, AppLanguage.locale)
+                .tint(TuneTheme.accent)
             }
             .alert(AppBrand.displayName, isPresented: Binding(get: { app.notice != nil }, set: { if !$0 { app.notice = nil } })) {
                 Button(String(localized: "OK", bundle: AppLanguage.bundle, locale: AppLanguage.locale), role: .cancel) { app.notice = nil }

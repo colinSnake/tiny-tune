@@ -5,6 +5,7 @@ import SwiftUI
 
 struct ImportSheet: View {
     let app: AppState
+    let chooseAnotherFolder: () -> Void
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var verticalSizeClass
@@ -29,6 +30,10 @@ struct ImportSheet: View {
 
     private func showsConfirmation(_ flow: ImportFlow) -> Bool {
         flow.canCommit || (flow.restoringRemoved && flow.change?.recoverable.isEmpty == false && !flow.requiresRescan)
+    }
+
+    private func offersAnotherFolder(_ flow: ImportFlow) -> Bool {
+        flow.change?.isFirstImport == true && flow.draft?.audio.isEmpty == true && flow.error == nil
     }
 
     private func dismissalLabel(_ flow: ImportFlow) -> LocalizedStringKey {
@@ -89,13 +94,22 @@ struct ImportSheet: View {
             .background(TuneTheme.raised)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if showsConfirmation(flow) {
+            if offersAnotherFolder(flow) {
+                Button("Choose Another Folder", action: chooseAnotherFolder)
+                    .buttonStyle(PhoneSheetPrimaryButton(labelSize: phoneBodySize))
+                    .padding(.horizontal, 20)
+                    .padding(.vertical, 8)
+                    .background(TuneTheme.raised)
+            } else if showsConfirmation(flow) {
                 VStack(alignment: .leading, spacing: 6) {
                     if flow.change?.isFirstImport == true, flow.error == nil, !textSize.isAccessibilitySize {
                         Text("Only indexed on this device. Your music isn’t uploaded.")
                             .font(.footnote).foregroundStyle(TuneTheme.secondary)
                     }
                     confirmButton(flow).buttonStyle(PhoneSheetPrimaryButton(labelSize: phoneBodySize))
+                    if flow.canRenewAccess {
+                        renewButton(flow).frame(maxWidth: .infinity, minHeight: 44)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
@@ -163,7 +177,12 @@ struct ImportSheet: View {
                 Button(dismissalLabel(flow), action: app.cancelFlow)
                     .keyboardShortcut(.cancelAction)
                     .disabled(flow.committing)
-                if showsConfirmation(flow) {
+                if offersAnotherFolder(flow) {
+                    Button("Choose Another Folder", action: chooseAnotherFolder)
+                        .buttonStyle(TunePrimaryButton())
+                        .keyboardShortcut(.defaultAction)
+                } else if showsConfirmation(flow) {
+                    if flow.canRenewAccess { renewButton(flow) }
                     if flow.change?.isFirstImport == true {
                         confirmButton(flow)
                             .buttonStyle(TunePrimaryButton())
@@ -214,6 +233,10 @@ struct ImportSheet: View {
                     .font(.subheadline).foregroundStyle(TuneTheme.secondary)
             }
             if let reconnect = change.reconnect { reconnectSummary(reconnect) }
+            if flow.canRenewAccess {
+                Text("This is the original folder. Renew access only to keep the current library unchanged.")
+                    .font(.subheadline).foregroundStyle(TuneTheme.secondary)
+            }
             if !flow.restoringRemoved, !flow.canCommit, flow.error == nil {
                 (draft.audio.isEmpty ? Text("No playable music was found in this folder.") : Text("No changes to apply."))
                     .foregroundStyle(TuneTheme.secondary)
@@ -258,11 +281,17 @@ struct ImportSheet: View {
     }
     #endif
 
+    private func renewButton(_ flow: ImportFlow) -> some View {
+        Button("Renew Access Only", action: app.renewAccess)
+            .disabled(flow.committing)
+    }
+
     private func confirmButton(_ flow: ImportFlow) -> some View {
         Button(action: app.confirm) {
             if flow.committing { ProgressView().controlSize(.small).accessibilityLabel("Saving…") }
             else if flow.error != nil { Text("Try Again") }
             else if flow.restoringRemoved { Text("Restore \(flow.selectedRecovery.count) songs") }
+            else if flow.canRenewAccess { Text("Reconnect and Update Library") }
             else if flow.replaces != nil { Text("Reconnect") }
             else if let change = flow.change, change.isFirstImport { Text("Import \(change.added) songs") }
             else { Text("Apply Changes") }

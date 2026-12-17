@@ -394,6 +394,21 @@ public actor LibraryStore {
         return .init(sources: sources, tracks: tracks, missingTracks: missing, unplayableTracks: unplayable, bySource: contents)
     }
 
+    /// Renew the grant for the same directory without applying any scan results.
+    public func renewAccess(to id: UUID, with grant: SourceDraft) throws -> LibraryChanges {
+        guard let source = try modelContext.fetch(FetchDescriptor<SourceRecord>(predicate: #Predicate { $0.id == id })).first,
+              source.identity == grant.identity else { throw FolderError.wrongSource }
+        do {
+            source.bookmark = grant.bookmark
+            let result = try changes(for: [id])
+            try modelContext.save()
+            return result
+        } catch {
+            modelContext.rollback()
+            throw error
+        }
+    }
+
     public func confirm(_ draft: ImportDraft) throws -> LibrarySnapshot {
         try confirm(draft) { _ in try snapshot() }
     }

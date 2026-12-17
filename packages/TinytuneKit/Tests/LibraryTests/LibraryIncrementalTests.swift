@@ -5,6 +5,27 @@ import XCTest
 
 @MainActor
 final class LibraryIncrementalTests: XCTestCase {
+    func testRenewingOriginalFolderPreservesIndexAndRejectsAnotherFolder() async throws {
+        let store = try await LibraryStore.open(inMemory: true)
+        let source = SourceDraft(name: "Music", identity: "original", bookmark: Data([1]))
+        let before = try await store.confirm(.init(source: source, audio: [song("A.mp3", title: "A")]))
+        let root = try XCTUnwrap(before.sources.first)
+        let grant = SourceDraft(name: "Music", identity: source.identity, bookmark: Data([2]))
+        let change = try await store.renewAccess(to: root.id, with: grant)
+        let after = before.applying(change)
+        XCTAssertEqual(after.sources.first?.bookmark, grant.bookmark)
+        XCTAssertEqual(after.sources.first?.lastScan, root.lastScan)
+        XCTAssertEqual(after.tracks.map(\.id), before.tracks.map(\.id))
+        let other = SourceDraft(name: "Music", identity: "another", bookmark: Data([3]))
+        do {
+            _ = try await store.renewAccess(to: root.id, with: other)
+            XCTFail("A different directory requires migration review")
+        } catch FolderError.wrongSource {}
+        let final = try await store.snapshot()
+        XCTAssertEqual(final.sources, after.sources)
+        XCTAssertEqual(final.tracks.map(\.id), before.tracks.map(\.id))
+    }
+
     func testReopenedHistoryIncrementallyImportsAndRestoresWithoutChangingOtherSources() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
