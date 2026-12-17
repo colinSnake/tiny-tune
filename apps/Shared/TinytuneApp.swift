@@ -37,6 +37,14 @@ struct TinytuneApp: App {
                     .keyboardShortcut("o", modifiers: .command)
                     .disabled(!app.canImport)
             }
+            CommandGroup(after: .textEditing) {
+                Button(String(localized: "Search", bundle: AppLanguage.bundle, locale: AppLanguage.locale)) {
+                    guard let search = NSApp.keyWindow?.librarySearch else { return }
+                    search.beginSearchInteraction()
+                    search.searchField.selectText(nil)
+                }
+                .keyboardShortcut("f", modifiers: .command)
+            }
         }
         Settings {
             TuneSettings().tint(TuneTheme.accent).environment(\.locale, AppLanguage.locale)
@@ -102,6 +110,7 @@ private struct PhoneShell: View {
     @State private var query = ""
     @State private var showsPlayer = false
     @State private var showsQueue = false
+    @State private var showsMiniQueue = false
     @Environment(\.dynamicTypeSize) private var textSize
 
     private enum Tab { case library, search, sources }
@@ -115,7 +124,9 @@ private struct PhoneShell: View {
             NavigationStack(path: $libraryPath) {
                 VStack(spacing: 0) {
                     PhoneRootSummary(subtitle: Text("\(Text("\(app.index.catalogTracks.count) songs")) · \(Text("\(app.index.albums.count) albums"))"))
-                    if !app.snapshot.tracks.isEmpty { facetSelector.padding(.top, textSize.isAccessibilitySize ? 0 : 24) }
+                    if !app.snapshot.tracks.isEmpty || !app.listening.playlists.isEmpty || facet == .personal {
+                        facetSelector.padding(.top, textSize.isAccessibilitySize ? 0 : 24)
+                    }
                     Catalog(app: app, facet: facet, isVisibleRoot: selectedTab == .library && libraryPath.isEmpty,
                             showSources: showSources)
                 }
@@ -133,7 +144,7 @@ private struct PhoneShell: View {
             .tabItem { Label("Music Library", systemImage: "music.note.list") }.tag(Tab.library)
 
             NavigationStack(path: $searchPath) {
-                SearchCatalog(app: app, query: query, showSources: showSources)
+                SearchCatalog(app: app, query: $query, showSources: showSources)
                     .navigationTitle(String(localized: "Search", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
                     .navigationBarTitleDisplayMode(.inline)
                     .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Title, artist or album")
@@ -165,6 +176,7 @@ private struct PhoneShell: View {
             .tabItem { Label("Music Sources", systemImage: "folder") }.tag(Tab.sources)
         }
         .tint(TuneTheme.phoneTabSelection)
+        .sheet(isPresented: $showsMiniQueue) { queueSheet }
         .fullScreenCover(isPresented: $showsPlayer) {
             NavigationStack {
                 NowPlayingView(app: app, showQueue: { showsQueue = true }, showSources: {
@@ -177,15 +189,9 @@ private struct PhoneShell: View {
                         Button("Close", systemImage: "chevron.down") { showsPlayer = false }.labelStyle(.iconOnly)
                     }
                 }
-                .sheet(isPresented: $showsQueue) {
-                    NavigationStack {
-                        QueueView(player: app.player)
-                            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showsQueue = false } } }
-                    }
-                    .tint(TuneTheme.accent)
-                    .environment(\.locale, AppLanguage.locale)
-                }
+                .sheet(isPresented: $showsQueue) { queueSheet }
             }
+            .preferredColorScheme(.dark)
             .tint(TuneTheme.accent)
             .environment(\.locale, AppLanguage.locale)
         }
@@ -243,7 +249,17 @@ private struct PhoneShell: View {
     }
 
     private var mini: some View {
-        MiniPlayer(app: app, open: { showsPlayer = true }, showQueue: { showsPlayer = true; showsQueue = true })
+        MiniPlayer(app: app, open: { showsPlayer = true }, showQueue: { showsMiniQueue = true })
+    }
+
+    private var queueSheet: some View {
+        NavigationStack {
+            QueueView(player: app.player)
+        }
+        .presentationDetents(textSize.isAccessibilitySize ? [.large] : [.medium, .large])
+        .presentationDragIndicator(.visible)
+        .tint(TuneTheme.accent)
+        .environment(\.locale, AppLanguage.locale)
     }
 
     private func destination(_ page: Page) -> some View {
@@ -319,6 +335,13 @@ private extension View {
 }
 
 #else
+extension NSWindow {
+    var librarySearch: NSSearchToolbarItem? {
+        guard attachedSheet == nil else { return nil }
+        return toolbar?.items.compactMap { $0 as? NSSearchToolbarItem }.first
+    }
+}
+
 private struct MacShell: View {
     let app: AppState
     @State private var selection: MacLibrarySidebar.Item = .artists
@@ -332,7 +355,12 @@ private struct MacShell: View {
     var body: some View {
         let title = rootTitle
         NavigationSplitView {
-            MacLibrarySidebar(app: app, selection: $selection)
+            MacLibrarySidebar(app: app, selection: Binding(get: { selection }, set: { item in
+                // Clicking the already selected section should also leave search or detail.
+                selection = item
+                path = []
+                query = ""
+            }))
         } detail: {
             NavigationStack(path: $path) {
                 macChrome {
@@ -344,7 +372,7 @@ private struct MacShell: View {
                             .allowsHitTesting(!isSearching)
                             .accessibilityHidden(isSearching)
                         if isSearching {
-                            SearchCatalog(app: app, query: activeQuery, showSources: showSources)
+                            SearchCatalog(app: app, query: $query, showSources: showSources)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
@@ -359,13 +387,14 @@ private struct MacShell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(TuneTheme.canvas)
         }
-        .onChange(of: selection) { path = []; query = "" }
         .onChange(of: activeQuery) { if !path.isEmpty { path = [] } }
     }
 
     @ViewBuilder private var browser: some View {
         if selection == .sources {
             SourcesView(app: app)
+        } else if selection == .favorites || selection == .recent {
+            PersonalSongs(app: app, list: selection == .favorites ? .favorites : .recent, showSources: showSources)
         } else {
             Catalog(app: app, facet: facet, isVisibleRoot: !isSearching && path.isEmpty, showSources: showSources)
         }
@@ -404,36 +433,38 @@ private struct MacShell: View {
         .background(TuneTheme.canvas)
         .searchable(text: $query, placement: .toolbar, prompt: "Title, artist or album")
         .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button(action: showSources) {
-                    Label {
-                        Text("Music Sources")
-                    } icon: {
-                        Image("MacSources")
-                            .foregroundStyle(app.storeFailure || !app.unavailable.isEmpty ? TuneTheme.problem : TuneTheme.accent)
-                            .background {
-                                if isShowingSources {
-                                    RoundedRectangle(cornerRadius: 5).fill(TuneTheme.subtle)
+            if !nowPlaying {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button(action: showSources) {
+                        Label {
+                            Text("Music Sources")
+                        } icon: {
+                            Image("MacSources")
+                                .foregroundStyle(app.storeFailure || !app.unavailable.isEmpty ? TuneTheme.problem : TuneTheme.accent)
+                                .background {
+                                    if isShowingSources {
+                                        RoundedRectangle(cornerRadius: 5).fill(TuneTheme.subtle)
+                                    }
                                 }
-                            }
+                        }
+                        .labelStyle(.iconOnly)
                     }
-                    .labelStyle(.iconOnly)
-                }
-                .help(Text("\(Text("Music Sources")) · \(sourceStatus)"))
-                .accessibilityAddTraits(isShowingSources ? .isSelected : [])
+                    .help(Text("\(Text("Music Sources")) · \(sourceStatus)"))
+                    .accessibilityAddTraits(isShowingSources ? .isSelected : [])
 
-                Button {
-                    app.choose()
-                } label: {
-                    Label {
-                        Text("Add Folder")
-                    } icon: {
-                        Image("MacAddFolder").foregroundStyle(TuneTheme.accent)
+                    Button {
+                        app.choose()
+                    } label: {
+                        Label {
+                            Text("Add Folder")
+                        } icon: {
+                            Image("MacAddFolder").foregroundStyle(TuneTheme.accent)
+                        }
+                        .labelStyle(.iconOnly)
                     }
-                    .labelStyle(.iconOnly)
+                    .disabled(!app.canImport)
+                    .help("Add Folder")
                 }
-                .disabled(!app.canImport)
-                .help("Add Folder")
             }
         }
     }
@@ -449,7 +480,7 @@ private struct MacShell: View {
     }
 
     private var facet: Facet {
-        switch selection { case .albums: .albums; case .songs: .songs; default: .artists }
+        switch selection { case .albums: .albums; case .songs: .songs; case .playlists: .personal; default: .artists }
     }
 
     private func showSources() {
@@ -460,7 +491,7 @@ private struct MacShell: View {
 }
 
 private struct MacLibrarySidebar: View {
-    enum Item { case artists, albums, songs, sources }
+    enum Item { case artists, albums, songs, favorites, recent, playlists, sources }
 
     let app: AppState
     @Binding var selection: Item
@@ -476,6 +507,10 @@ private struct MacLibrarySidebar: View {
                 row(.artists, title: "Artists", symbol: "person.2")
                 row(.albums, title: "Albums", symbol: "square.stack")
                 row(.songs, title: "Songs", symbol: "music.note.list")
+                Divider().padding(.vertical, 10)
+                row(.favorites, title: "Favorites", symbol: "heart")
+                row(.recent, title: "Recently Played", symbol: "clock.arrow.circlepath")
+                row(.playlists, title: "My Playlists", symbol: "music.note.square.stack")
             }
             .padding(.horizontal, 12)
             .padding(.top, 16)
@@ -554,7 +589,7 @@ private struct MacLibrarySidebar: View {
 
     private func moveSelection(from item: Item, direction: MoveCommandDirection) {
         guard direction == .up || direction == .down else { return }
-        let items: [Item] = [.artists, .albums, .songs]
+        let items: [Item] = [.artists, .albums, .songs, .favorites, .recent, .playlists]
         guard let index = items.firstIndex(of: item) else { return }
         let destination = index + (direction == .up ? -1 : 1)
         guard items.indices.contains(destination) else { return }
@@ -584,6 +619,8 @@ private struct DestinationContent: View {
                 if let album = app.index.albums.first(where: { $0.id == id }) { AlbumDetail(app: app, album: album, showSources: sources) }
                 else { itemUnavailable }
             }
+        case .personal(let list):
+            browsingDetail { PersonalSongs(app: app, list: list, showSources: sources) }
         case .player:
             #if os(iOS)
             NowPlayingView(app: app, showQueue: queue, showSources: sources)

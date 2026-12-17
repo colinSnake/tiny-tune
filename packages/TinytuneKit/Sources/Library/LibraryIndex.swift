@@ -23,6 +23,7 @@ public struct ArtistGroup: Identifiable, Sendable {
     public let id: String
     public let name: String?
     public let albums: [AlbumGroup]
+    public let trackCount: Int
     public var tracks: [Track] { albums.flatMap(\.tracks) }
     public var artwork: URL? { albums.lazy.compactMap(\.artwork).first }
 }
@@ -35,7 +36,7 @@ public struct LibraryIndex: Sendable {
         case folder
     }
 
-    public struct Query: Equatable, Sendable {
+    public struct Query: Hashable, Sendable {
         fileprivate let key: String
         public var isEmpty: Bool { key.isEmpty }
 
@@ -186,7 +187,8 @@ public struct LibraryIndex: Sendable {
         }
         artists = byArtist.map { id, group in
             let sorted = group.albums.sorted { Self.namedBefore($0.title, $1.title, tie: $0.id < $1.id) }
-            return ArtistGroup(id: id, name: group.name, albums: sorted)
+            return ArtistGroup(id: id, name: group.name, albums: sorted,
+                               trackCount: sorted.reduce(0) { $0 + $1.tracks.count })
         }.sorted { Self.namedBefore($0.name, $1.name, tie: $0.id < $1.id) }
         albums = allAlbums.sorted {
             Self.namedBefore($0.title, $1.title, tie: Self.namedBefore($0.artist, $1.artist, tie: $0.id < $1.id))

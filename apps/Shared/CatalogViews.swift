@@ -5,24 +5,24 @@ import Playback
 import SwiftUI
 
 enum Facet: String, CaseIterable, Identifiable {
-    case artists, albums, songs
+    case artists, albums, songs, personal
     var id: Self { self }
     var label: LocalizedStringKey {
-        switch self { case .artists: "Artists"; case .albums: "Albums"; case .songs: "Songs" }
+        switch self { case .artists: "Artists"; case .albums: "Albums"; case .songs: "Songs"; case .personal: "My Music" }
     }
     var symbol: String {
-        switch self { case .artists: "person.2"; case .albums: "square.stack"; case .songs: "music.note.list" }
+        switch self { case .artists: "person.2"; case .albums: "square.stack"; case .songs: "music.note.list"; case .personal: "heart" }
     }
 }
 
-enum Page: Hashable { case artist(String), album(String), player }
+enum Page: Hashable { case artist(String), album(String), personal(PersonalList), player }
 
 struct Catalog: View {
     let app: AppState
     let facet: Facet
     let isVisibleRoot: Bool
     let showSources: () -> Void
-    @State private var order: SongSort = .title
+    @AppStorage("library.songSort") private var order: SongSort = .title
     #if os(iOS)
     @State private var showsSortOptions = false
     @ScaledMetric(relativeTo: .caption) private var sortIconSize: CGFloat = 11
@@ -51,6 +51,8 @@ struct Catalog: View {
             } actions: {
                 Button("Try Again") { app.start() }
             }
+        } else if facet == .personal {
+            PersonalLibrary(app: app)
         } else if app.snapshot.tracks.isEmpty {
             EmptyLibrary(app: app, showSources: showSources)
         } else {
@@ -71,6 +73,7 @@ struct Catalog: View {
                     if facet == .songs { sortMenu }
                 }
                 switch facet {
+                case .personal: EmptyView()
                 case .artists: ArtistList(artists: app.index.artists)
                 case .albums: AlbumGrid(albums: app.index.albums)
                 case .songs:
@@ -97,7 +100,12 @@ struct Catalog: View {
     }
 
     private var count: Int {
-        switch facet { case .artists: app.index.artists.count; case .albums: app.index.albums.count; case .songs: app.index.catalogTracks.count }
+        switch facet {
+        case .artists: app.index.artists.count
+        case .albums: app.index.albums.count
+        case .songs: app.index.catalogTracks.count
+        case .personal: app.listening.playlists.count
+        }
     }
 
     #if os(iOS)
@@ -106,6 +114,7 @@ struct Catalog: View {
         case .artists: Text("\(count) artists")
         case .albums: Text("\(count) albums")
         case .songs: Text("\(count) songs")
+        case .personal: Text("My Playlists")
         }
     }
     #endif
@@ -126,7 +135,7 @@ struct Catalog: View {
         #if os(iOS)
         Button { showsSortOptions = true } label: {
             Label {
-                Text("Sort By").font(.caption.weight(.medium))
+                Text(order.label).font(.caption.weight(.medium))
             } icon: {
                 Image(systemName: "arrow.up.arrow.down").font(.system(size: sortIconSize, weight: .medium))
             }
@@ -136,6 +145,7 @@ struct Catalog: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Sort By")
+        .accessibilityValue(Text(order.label))
         .phonePopover(isPresented: $showsSortOptions) {
             PhoneActionPopover {
                 ForEach(SongSort.allCases, id: \.self) { option in
@@ -155,8 +165,12 @@ struct Catalog: View {
                     Text(option.label).tag(option)
                 }
             }
-        } label: { Label("Sort By", systemImage: "arrow.up.arrow.down") }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: { Label(order.label, systemImage: "arrow.up.arrow.down") }
+        .help("Sort By")
         .accessibilityLabel("Sort By")
+        .accessibilityValue(Text(order.label))
         #endif
     }
 }
@@ -333,7 +347,7 @@ struct ArtistList: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(artist.name ?? String(localized: "Unknown artist", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
                                 .font(.body.weight(.medium)).foregroundStyle(TuneTheme.primary)
-                            Text(groupCount(artist.albums.count, artist.tracks.count))
+                            Text(groupCount(artist.albums.count, artist.trackCount))
                                 .font(.subheadline).foregroundStyle(TuneTheme.secondary)
                         }
                         Spacer(minLength: 4)
@@ -389,12 +403,14 @@ struct AlbumGrid: View {
 struct SongRows: View {
     @State private var pendingRemoval: UUID?
     @State private var editingTrack: Track?
+    @State private var playlistDraft: PlaylistDraft?
     let app: AppState
     let tracks: [Track]
     let playCollection: [Track]
     let showSources: () -> Void
     var albumArtwork: URL? = nil
     var allowsSongsHandoff = false
+    var playlistID: UUID? = nil
     #if os(macOS)
     @FocusState private var focused: UUID?
     #endif
@@ -412,6 +428,7 @@ struct SongRows: View {
         .padding(4)
         .tuneCard()
         .sheet(item: $editingTrack) { TrackDisplayEditor(app: app, track: $0) }
+        .sheet(item: $playlistDraft) { PlaylistEditor(app: app, draft: $0) }
     }
 
     private func row(_ track: Track) -> some View {
@@ -422,12 +439,30 @@ struct SongRows: View {
         return rowInteraction(content, track: track, play: play)
             .contextMenu {
                 Button("Play", systemImage: "play", action: play)
+                enqueueActions(track)
+                Divider()
+                FavoriteAction(app: app, song: track.id)
+                AddToPlaylistMenu(app: app, song: track.id, draft: $playlistDraft)
+                if let playlistID {
+                    Button("Move Up", systemImage: "arrow.up") { app.editListening { $0.move(track.id, in: playlistID, by: -1) } }
+                        .disabled(tracks.first?.id == track.id)
+                    Button("Move Down", systemImage: "arrow.down") { app.editListening { $0.move(track.id, in: playlistID, by: 1) } }
+                        .disabled(tracks.last?.id == track.id)
+                    Button("Remove from Playlist", systemImage: "minus.circle") {
+                        app.editListening { $0.remove(track.id, from: playlistID) }
+                    }
+                }
+                Divider()
                 Button("Edit Display Names", systemImage: "pencil") { editingTrack = track }
                     .disabled(!app.canImport)
                 if app.unavailable.contains(track.rootID) { Button("View Music Sources", systemImage: "folder", action: showSources) }
                 Divider()
                 Button("Remove from Library", systemImage: "trash", role: .destructive) { pendingRemoval = track.id }
                     .disabled(!app.canImport)
+            }
+            .accessibilityActions {
+                enqueueActions(track)
+                FavoriteAction(app: app, song: track.id)
             }
             .removalPopover(isPresented: Binding(get: { pendingRemoval == track.id }, set: { if !$0, pendingRemoval == track.id { pendingRemoval = nil } })) {
                 RemovalConfirmation(title: "Remove Song?", name: track.metadata.title) {
@@ -437,6 +472,22 @@ struct SongRows: View {
                     app.remove(track)
                 }
             }
+    }
+
+    @ViewBuilder private func enqueueActions(_ track: Track) -> some View {
+        if !app.unavailable.contains(track.rootID), app.player.current?.id != track.id {
+            Group {
+                if app.player.hasContext {
+                    Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                        app.enqueue(track, at: .next)
+                    }
+                }
+                Button("Add to End of Queue", systemImage: "text.append") {
+                    app.enqueue(track, at: .last)
+                }
+            }
+            .disabled(!app.player.canEnqueue(track.id))
+        }
     }
 
     @ViewBuilder private func rowInteraction(_ content: TrackRowContent, track: Track, play: @escaping () -> Void) -> some View {
@@ -450,7 +501,15 @@ struct SongRows: View {
             .focusable()
             .focusEffectDisabled()
             .focused($focused, equals: track.id)
-            .onKeyPress(.return) { focused = track.id; play(); return .handled }
+            .onKeyPress(.return, phases: .down) { press in
+                if press.modifiers.contains(.option) {
+                    app.enqueue(track, at: press.modifiers.contains(.shift) ? .last : .next)
+                } else {
+                    focused = track.id
+                    play()
+                }
+                return .handled
+            }
             .onKeyPress(.space) { if app.player.hasContext { app.player.toggle(); return .handled }; return .ignored }
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { play() }
@@ -683,24 +742,33 @@ private struct CompactPlayCollectionButtonStyle: ButtonStyle {
 
 struct SearchCatalog: View {
     let app: AppState
-    let query: String
+    @Binding var query: String
     let showSources: () -> Void
     @State private var resolved: ResolvedSearch?
+    @State private var scope: Facet?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private struct SearchRequest: Equatable {
-        let text: String
+        let query: LibraryIndex.Query
         let revision: UUID
     }
 
     private struct ResolvedSearch {
-        let query: LibraryIndex.Query
-        let revision: UUID
+        let request: SearchRequest
         let results: LibraryIndex.SearchResults
+
+        var facets: [Facet] {
+            var items: [Facet] = []
+            if !results.songs.isEmpty { items.append(.songs) }
+            if !results.artists.isEmpty { items.append(.artists) }
+            if !results.albums.isEmpty { items.append(.albums) }
+            return items
+        }
     }
 
     var body: some View {
         let index = app.index
-        let request = SearchRequest(text: query, revision: index.revision)
+        let request = SearchRequest(query: .init(query), revision: index.revision)
         Group {
             if app.snapshot.tracks.isEmpty {
                 ContentUnavailableView {
@@ -711,46 +779,89 @@ struct SearchCatalog: View {
                     if app.snapshot.sources.isEmpty { Button("Add Folder") { app.choose() }.disabled(!app.canImport) }
                     else { Button("View Music Sources", action: showSources) }
                 }
-            } else if let resolved, resolved.revision == request.revision {
-                let songs = resolved.results.songs
-                let artists = resolved.results.artists
-                let albums = resolved.results.albums
-                if resolved.results.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                } else {
-                    CatalogScroll {
-                        if !songs.isEmpty {
-                            section("Songs", count: songs.count)
-                            SongRows(app: app, tracks: songs, playCollection: songs, showSources: showSources)
-                        }
-                        if !artists.isEmpty {
-                            section("Artists", count: artists.count)
-                            ArtistList(artists: artists)
-                        }
-                        if !albums.isEmpty {
-                            section("Albums", count: albums.count)
-                            AlbumGrid(albums: albums)
-                        }
-                    }
+            } else if request.query.isEmpty {
+                ContentUnavailableView("Search your music", systemImage: "magnifyingglass", description: Text("Search by title, artist or album."))
+            } else if let resolved, resolved.request.revision == request.revision, !resolved.results.isEmpty {
+                let updating = resolved.request != request
+                // Retain the layout during debounce, but never play stale results.
+                results(resolved)
+                    .disabled(updating)
+                    .allowsHitTesting(!updating)
+                    .accessibilityHidden(updating)
+                    .opacity(updating ? 0.55 : 1)
+            } else if resolved?.request == request {
+                ContentUnavailableView {
+                    Label("No results for “\(query)”", systemImage: "magnifyingglass")
+                } description: {
+                    Text("Search by title, artist or album.")
+                } actions: {
+                    Button("Clear Search") { query = "" }
                 }
             } else {
-                ContentUnavailableView("Search your music", systemImage: "magnifyingglass", description: Text("Search by title, artist or album."))
+                ProgressView("Searching…").frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        #if os(iOS)
+        .scrollDismissesKeyboard(.interactively)
+        #endif
         .task(id: request) {
             guard !Task.isCancelled else { return }
-            let query = LibraryIndex.Query(request.text)
-            guard !query.isEmpty else { resolved = nil; return }
-            if resolved?.query == query && resolved?.revision == request.revision { return }
+            guard !request.query.isEmpty else { resolved = nil; scope = nil; return }
+            if resolved?.request == request { return }
             // Refresh an already entered query immediately when the library changes.
-            if resolved?.query != query {
+            if resolved?.request.query != request.query {
                 do { try await Task.sleep(for: .milliseconds(150)) }
                 catch { return }
             }
             guard !Task.isCancelled else { return }
-            let results = await Task.detached(priority: .userInitiated) { index.search(query) }.value
+            let results = await Task.detached(priority: .userInitiated) { index.search(request.query) }.value
             guard !Task.isCancelled, app.index.revision == request.revision else { return }
-            resolved = .init(query: query, revision: request.revision, results: results)
+            let next = ResolvedSearch(request: request, results: results)
+            if let scope, next.facets.count < 2 || !next.facets.contains(scope) { self.scope = nil }
+            resolved = next
+        }
+    }
+
+    private func results(_ search: ResolvedSearch) -> some View {
+        let songs = search.results.songs
+        let artists = search.results.artists
+        let albums = search.results.albums
+        return VStack(spacing: 0) {
+            if search.facets.count > 1 {
+                scopePicker(search.facets)
+                    .frame(maxWidth: 460)
+                    .padding(.horizontal, catalogMargin)
+                    .padding(.top, 12)
+            }
+            CatalogScroll {
+                if !songs.isEmpty, scope == nil || scope == .songs {
+                    section("Songs", count: songs.count)
+                    SongRows(app: app, tracks: songs, playCollection: songs, showSources: showSources,
+                                     allowsSongsHandoff: true)
+                }
+                if !artists.isEmpty, scope == nil || scope == .artists {
+                    section("Artists", count: artists.count)
+                    ArtistList(artists: artists)
+                }
+                if !albums.isEmpty, scope == nil || scope == .albums {
+                    section("Albums", count: albums.count)
+                    AlbumGrid(albums: albums)
+                }
+            }
+            .id(scope)
+            .id(search.request.query)
+        }
+    }
+
+    @ViewBuilder private func scopePicker(_ facets: [Facet]) -> some View {
+        let picker = Picker("Search Results", selection: $scope) {
+            Text("All").tag(Facet?.none)
+            ForEach(facets) { facet in Text(facet.label).tag(Optional(facet)) }
+        }.labelsHidden()
+        if textSize.isAccessibilitySize {
+            picker.pickerStyle(.menu).frame(minHeight: 44)
+        } else {
+            picker.pickerStyle(.segmented)
         }
     }
 

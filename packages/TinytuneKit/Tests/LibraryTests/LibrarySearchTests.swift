@@ -13,6 +13,7 @@ final class LibrarySearchTests: XCTestCase {
             track(root, "Sky Road (Live)", artist: nil, albumArtist: nil, album: "Day", file: "Day/01.wav"),
         ]
         let index = LibraryIndex(tracks: tracks)
+        XCTAssertEqual(index.artists.first?.trackCount, index.artists.first?.tracks.count)
         for query in ["ＳＫＹ  road", "城市", "GUEST", "NIGHT", " \t Café \n", "cafe", "Guest Night", "not found"] {
             let key = MusicOrdering.key(query)
             let result = index.search(.init(query))

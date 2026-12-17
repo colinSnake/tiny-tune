@@ -33,10 +33,33 @@ struct MiniPlayer: View {
                     details
                     PlayButton(player: player)
                     if !textSize.isAccessibilitySize { next }
+                    PlayerIcon("Queue", symbol: "music.note.list", action: showQueue)
+                        .accessibilityValue(Text("\(player.upcoming.count) upcoming"))
                 }.padding(.horizontal, 8)
                 #endif
             }
             .background(TuneTheme.raised)
+            #if os(iOS)
+            .overlay(alignment: .top) { MiniProgress(player: player) }
+            #endif
+            .overlay(alignment: .top) {
+                if let message = app.queueNotice {
+                    Label { Text(verbatim: message).lineLimit(2) } icon: {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(TuneTheme.accent)
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(TuneTheme.raised, in: .rect(cornerRadius: 14))
+                    .shadow(color: .black.opacity(0.14), radius: 8, y: 2)
+                    .padding(.horizontal, 16)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .visualEffect { content, geometry in
+                        content.offset(y: -geometry.size.height - 8)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
             .foregroundStyle(TuneTheme.primary)
             .accessibilityIdentifier("mini-player")
         }
@@ -59,6 +82,8 @@ struct MiniPlayer: View {
                             .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
                     } else if let track = player.current {
                         Text(track.displayArtist).font(.caption).foregroundStyle(TuneTheme.secondary).lineLimit(1)
+                    } else if let first = player.upcoming.first {
+                        Text(first.metadata.title).font(.caption).foregroundStyle(TuneTheme.secondary).lineLimit(1)
                     }
                 }
                 Spacer(minLength: 0)
@@ -120,6 +145,26 @@ struct MiniPlayer: View {
     #endif
 }
 
+#if os(iOS)
+/// Isolate the clock observation from the rest of the mini player.
+private struct MiniProgress: View {
+    let player: Player
+
+    var body: some View {
+        if player.duration > 0, player.duration.isFinite, player.position.isFinite {
+            let fraction = min(1, max(0, player.position / player.duration))
+            GeometryReader { proxy in
+                TuneTheme.accent.frame(width: proxy.size.width * fraction)
+            }
+            .frame(height: 2)
+            .background(TuneTheme.subtle)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+#endif
+
 @MainActor
 private struct PlaybackFeedback {
     let app: AppState
@@ -135,17 +180,43 @@ private struct PlaybackFeedback {
     }
 }
 
+private struct QueueMoveActions: View {
+    let player: Player
+    let song: Track
+
+    var body: some View {
+        Group {
+            if player.upcoming.first?.id != song.id {
+                Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                    player.moveUpcoming(song.id, to: .next)
+                }
+            }
+            if player.upcoming.last?.id != song.id {
+                Button("Move to End of Queue", systemImage: "text.append") {
+                    player.moveUpcoming(song.id, to: .last)
+                }
+            }
+        }
+        .disabled(!player.canEnqueue(song.id))
+    }
+}
+
 #if os(macOS)
 private struct MacQueueButton: View {
     let player: Player
     @State private var isPresented = false
 
     var body: some View {
-        PlayerIcon("Queue", symbol: "music.note.list") { isPresented.toggle() }
+        PlayerIcon("Queue", symbol: "music.note.list") {
+            // Escape should dismiss the popover, not clear the toolbar's search field.
+            if !isPresented { NSApp.keyWindow?.librarySearch?.endSearchInteraction() }
+            isPresented.toggle()
+        }
             .foregroundStyle(isPresented ? TuneTheme.accent : TuneTheme.primary)
             .background(isPresented ? TuneTheme.subtle : .clear, in: .rect(cornerRadius: 10))
             .popover(isPresented: $isPresented, arrowEdge: .bottom) {
                 MacQueuePopover(player: player)
+                    .onExitCommand { isPresented = false }
                     .tint(TuneTheme.accent)
                     .environment(\.locale, AppLanguage.locale)
             }
@@ -154,6 +225,8 @@ private struct MacQueueButton: View {
 
 private struct MacQueuePopover: View {
     let player: Player
+    @Environment(\.dismiss) private var dismiss
+    @FocusState private var closeFocused: Bool
     private let rowHeight: CGFloat = 40
     private let rowSpacing: CGFloat = 2
     private let maximumListHeight: CGFloat = 232
@@ -165,6 +238,13 @@ private struct MacQueuePopover: View {
                 Spacer()
                 Text("\(player.upcoming.count) upcoming")
                     .font(.caption.monospacedDigit()).foregroundStyle(TuneTheme.secondary)
+                Button("Close", systemImage: "xmark") { dismiss() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(TuneTheme.secondary)
+                    .help("Close")
+                    .keyboardShortcut(.cancelAction)
+                    .focused($closeFocused)
             }
             Divider()
             VStack(alignment: .leading, spacing: 4) {
@@ -174,6 +254,10 @@ private struct MacQueuePopover: View {
             }
             VStack(alignment: .leading, spacing: 4) {
                 heading("Up Next")
+                if player.mode == .repeatOne, player.current != nil, !player.upcoming.isEmpty {
+                    Text("Repeat One is on. Use Next Track to continue.")
+                        .font(.caption).foregroundStyle(TuneTheme.secondary)
+                }
                 if player.upcoming.isEmpty {
                     emptyMessage("No upcoming songs")
                 } else {
@@ -185,6 +269,13 @@ private struct MacQueuePopover: View {
                                         songRow(song)
                                     }
                                     .buttonStyle(.plain)
+                                    .contextMenu { QueueMoveActions(player: player, song: song) }
+                                    .accessibilityActions { QueueMoveActions(player: player, song: song) }
+                                    .onKeyPress(.return, phases: .down) { press in
+                                        guard press.modifiers.contains(.option) else { return .ignored }
+                                        player.moveUpcoming(song.id, to: press.modifiers.contains(.shift) ? .last : .next)
+                                        return .handled
+                                    }
                                     Button { player.removeUpcoming(song.id) } label: {
                                         Image(systemName: "minus.circle")
                                             .font(.system(size: 14))
@@ -207,6 +298,7 @@ private struct MacQueuePopover: View {
         .foregroundStyle(TuneTheme.primary)
         .padding(14)
         .frame(width: 320)
+        .onAppear { closeFocused = true }
     }
 
     private func heading(_ label: LocalizedStringKey) -> some View {
@@ -326,7 +418,7 @@ private struct VerticalVolumeSlider: NSViewRepresentable {
         override func cancelOperation(_ sender: Any?) { dismiss?() }
     }
 
-    final class Coordinator: NSObject {
+    @MainActor final class Coordinator: NSObject {
         var value: Binding<Double>?
 
         @objc func adjust(_ slider: NSSlider) { value?.wrappedValue = slider.doubleValue }
@@ -365,6 +457,14 @@ struct NowPlayingView: View {
         .environment(\.colorScheme, .dark)
         .onChange(of: player.current?.id) { scrubPosition = nil }
         .accessibilityIdentifier("now-playing-page")
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                NowPlayingActions(app: app)
+                    #if os(macOS)
+                    .foregroundStyle(.white)
+                    #endif
+            }
+        }
         .navigationTitle(String(localized: "Now Playing", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -586,6 +686,7 @@ struct NowPlayingView: View {
 #if os(iOS)
 struct QueueView: View {
     let player: Player
+    @Environment(\.dismiss) private var dismiss
     var body: some View {
         List {
             Section("Now Playing") {
@@ -593,23 +694,45 @@ struct QueueView: View {
                     TrackRowContent(title: song.metadata.title, artist: song.displayArtist, duration: timeLabel(song.duration), state: nil, artwork: song.artwork)
                 } else { Text("No current song").foregroundStyle(TuneTheme.secondary) }
             }
-            Section("Up Next") {
+            Section {
                 if player.upcoming.isEmpty { Text("No upcoming songs").foregroundStyle(TuneTheme.secondary) }
                 ForEach(player.upcoming) { song in
                     HStack(spacing: 0) {
                         Button { player.jump(to: song.id) } label: {
                             TrackRowContent(title: song.metadata.title, artist: song.displayArtist, duration: timeLabel(song.duration), state: nil, artwork: song.artwork)
                         }.buttonStyle(.plain)
+                        .contextMenu { QueueMoveActions(player: player, song: song) }
+                        .accessibilityActions { QueueMoveActions(player: player, song: song) }
                         PlayerIcon("Remove from Queue", symbol: "minus.circle") { player.removeUpcoming(song.id) }
                     }
+                    .swipeActions(edge: .leading) {
+                        if song.id != player.upcoming.first?.id {
+                            Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") {
+                                player.moveUpcoming(song.id, to: .next)
+                            }
+                            .tint(TuneTheme.accent)
+                            .disabled(!player.canEnqueue(song.id))
+                        }
+                    }
                     .swipeActions { Button("Remove", role: .destructive) { player.removeUpcoming(song.id) } }
+                }
+            } header: {
+                HStack {
+                    Text("Up Next")
+                    Spacer()
+                    Text("\(player.upcoming.count) upcoming").monospacedDigit()
+                }
+            } footer: {
+                if player.mode == .repeatOne, player.current != nil, !player.upcoming.isEmpty {
+                    Text("Repeat One is on. Use Next Track to continue.")
                 }
             }
         }
         .navigationTitle(String(localized: "Queue", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
-        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        #endif
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+        }
     }
 }
 

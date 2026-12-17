@@ -70,6 +70,9 @@ final class AppState {
         ImageRenderer(content: ArtworkTile(size: 512).environment(\.colorScheme, .light)).cgImage
     })
     private(set) var snapshot = LibrarySnapshot()
+    private(set) var listening = ListeningLibrary()
+    private(set) var listeningAvailable = false
+    private(set) var tracksByID: [UUID: Track] = [:]
     #if os(iOS)
     private(set) var index = LibraryIndex(snapshot: .init(), foldsQualityVariants: true, artistGrouping: .folder)
     #else
@@ -82,6 +85,8 @@ final class AppState {
     private var mutatingLibrary = false
     var flow: ImportFlow?
     var notice: String?
+    private(set) var queueNotice: String?
+    @ObservationIgnored private var clearQueueNotice: Task<Void, Never>?
     #if os(iOS)
     var choosingFolder = false
     #else
@@ -98,6 +103,9 @@ final class AppState {
 
     init(importedLyrics: ImportedLyricsStore = .init()) {
         self.importedLyrics = importedLyrics
+        player.onPlaybackStarted = { [weak self] id in
+            self?.editListening { $0.recordPlayback(id) }
+        }
     }
 
     var canImport: Bool { !starting && library != nil && flow == nil && !mutatingLibrary && !choosingFolder }
@@ -122,9 +130,32 @@ final class AppState {
                 let initialIndex = await Task.detached(priority: .userInitiated) {
                     previousIndex.rebuilding(with: value)
                 }.value
+                if let saved = await Task.detached(priority: .userInitiated, operation: { try? ListeningLibrary.load() }).value {
+                    listening = saved
+                    listeningAvailable = true
+                } else {
+                    notice = String(localized: "Saved lists could not be read. The original file was preserved.",
+                                    bundle: AppLanguage.bundle, locale: AppLanguage.locale)
+                }
                 publish(value, index: initialIndex)
                 scheduleCacheCleanup()
             } catch { storeFailure = true }
+        }
+    }
+
+    @discardableResult
+    func editListening(_ edit: (inout ListeningLibrary) -> Void) -> Bool {
+        guard listeningAvailable else { return false }
+        var candidate = listening
+        edit(&candidate)
+        guard candidate != listening else { return true }
+        do {
+            try candidate.save()
+            listening = candidate
+            return true
+        } catch {
+            notice = String(localized: "Could not save changes to your lists.", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
+            return false
         }
     }
 
@@ -392,6 +423,23 @@ final class AppState {
         player.continueInSongs(tracks, excludingUnavailableSources: unavailable)
     }
 
+    func enqueue(_ track: Track, at placement: PlaybackQueue.Placement) {
+        // A context menu can outlive a rescan or a track change.
+        guard let song = index.catalogTracks.first(where: { $0.id == track.id }),
+              !unavailable.contains(song.rootID), player.enqueue(song, at: placement) else { return }
+        let message = switch placement {
+        case .next: String(localized: "Up next: \(song.metadata.title)", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
+        case .last: String(localized: "Queued: \(song.metadata.title)", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
+        }
+        queueNotice = message
+        AccessibilityNotification.Announcement(message).post()
+        clearQueueNotice?.cancel()
+        clearQueueNotice = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+            self?.queueNotice = nil
+        }
+    }
+
     private func playableTracks(in tracks: [Track]) -> [Track] {
         tracks.filter { !unavailable.contains($0.rootID) }
     }
@@ -418,6 +466,8 @@ final class AppState {
     private func publish(_ snapshot: LibrarySnapshot, index newIndex: LibraryIndex, updatedTracks: [Track]? = nil) {
         self.snapshot = snapshot
         index = newIndex
+        tracksByID = Dictionary(uniqueKeysWithValues: snapshot.tracks.map { ($0.id, $0) })
+        editListening { $0.reconcile(with: snapshot) }
         unavailable.formIntersection(snapshot.sources.map(\.id))
         let sources = Dictionary(uniqueKeysWithValues: snapshot.sources.map { ($0.id, $0.bookmark) })
         player.configure { track in

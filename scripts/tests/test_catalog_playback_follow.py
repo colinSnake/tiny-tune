@@ -26,3 +26,8 @@ class CatalogPlaybackFollowTests(unittest.TestCase):
     def test_song_sort_retargets_the_same_playing_track(self):
         root = SOURCE.split('struct Catalog:', 1)[1].split('struct EmptyLibrary:', 1)[0]
         self.assertIn('CatalogScroll(currentTrackID: currentSongID, sortOrder: order.rawValue)', root)
+
+    def test_search_song_playback_can_handoff_to_the_library_song_queue(self):
+        search = SOURCE.split('struct SearchCatalog:', 1)[1]
+        self.assertIn('''SongRows(app: app, tracks: songs, playCollection: songs, showSources: showSources,
+                                     allowsSongsHandoff: true)''', search)
