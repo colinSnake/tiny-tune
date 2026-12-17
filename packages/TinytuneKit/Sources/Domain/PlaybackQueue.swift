@@ -10,6 +10,7 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
     public private(set) var current: UUID?
     public private(set) var history: [UUID]
     public private(set) var isShuffled: Bool
+    public private(set) var hasManualOrder = false
     private var pending: [UUID]
     // Stack, nearest replay item last. Separate from pending so rewinding doesn't drain a new round.
     private var replay: [UUID]
@@ -48,6 +49,7 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
         replay = try values.decode([UUID].self, forKey: .replay)
         history = try values.decode([UUID].self, forKey: .history)
         isShuffled = try values.decode(Bool.self, forKey: .isShuffled)
+        hasManualOrder = try values.decodeIfPresent(Bool.self, forKey: .hasManualOrder) ?? false
         let members = Set(ids)
         let future = Set(pending)
         let roundAnchor = replay.first ?? current
@@ -73,6 +75,34 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
 
     public func canAdvance(mode: RepeatMode) -> Bool {
         !replay.isEmpty || !pending.isEmpty || (mode == .all && current != nil)
+    }
+
+    public enum Placement: Sendable { case next, last }
+
+    /// An explicit edit works on the visible, deduplicated tail, including any forward replay.
+    /// Preserve the actual listening history and never start playback as a side effect.
+    @discardableResult
+    public mutating func enqueue(_ id: UUID, at placement: Placement) -> Bool {
+        guard id != current else { return false }
+        var tail = upcoming.filter { $0 != id }
+        switch placement {
+        case .next: tail.insert(id, at: 0)
+        case .last: tail.append(id)
+        }
+        replay = []
+        pending = tail
+        hasManualOrder = true
+        if isShuffled {
+            // Keep the source order available when shuffle is turned off.
+            if !ids.contains(id) { ids.append(id) }
+        } else {
+            // Keep skipped and past songs reachable without returning them to Up Next.
+            let future = Set(tail)
+            ids.removeAll { $0 == current || future.contains($0) }
+            if let current { ids.append(current) }
+            ids.append(contentsOf: tail)
+        }
+        return true
     }
 
     public mutating func setShuffle(_ enabled: Bool) {

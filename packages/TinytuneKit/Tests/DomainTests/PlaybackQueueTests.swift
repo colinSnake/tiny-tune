@@ -3,6 +3,70 @@ import Foundation
 import XCTest
 
 final class PlaybackQueueTests: XCTestCase {
+    func testEnqueueBuildsSilentQueueAndMovesInsteadOfDuplicating() throws {
+        let a = UUID(), b = UUID(), c = UUID()
+        var queue = PlaybackQueue()
+        queue.enqueue(a, at: .last)
+        queue.enqueue(b, at: .last)
+        queue.enqueue(c, at: .next)
+        queue.enqueue(a, at: .last)
+        XCTAssertNil(queue.current)
+        XCTAssertEqual(queue.upcoming, [c, b, a])
+        XCTAssertEqual(queue.ids, queue.upcoming)
+        XCTAssertEqual(try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue)), queue)
+        XCTAssertEqual(queue.advance(mode: .off, automatic: false), c)
+        let before = queue
+        XCTAssertFalse(queue.enqueue(c, at: .last))
+        XCTAssertEqual(queue, before)
+    }
+
+    func testManualOrderAfterRewindPreservesHistoryAndReplayOnce() throws {
+        let skipped = UUID(), a = UUID(), b = UUID(), c = UUID(), d = UUID(), extra = UUID()
+        var queue = PlaybackQueue(ids: [skipped, a, b, c, d], start: a)
+        XCTAssertEqual(queue.advance(mode: .off, automatic: true), b)
+        XCTAssertEqual(queue.advance(mode: .off, automatic: true), c)
+        XCTAssertEqual(queue.previous(), b)
+        queue.enqueue(extra, at: .next)
+        queue.enqueue(a, at: .last)
+        queue.enqueue(d, at: .next)
+        XCTAssertEqual(queue.history, [a])
+        XCTAssertEqual(queue.upcoming, [d, extra, c, a])
+        XCTAssertEqual(queue.ids, [skipped, b, d, extra, c, a])
+        queue = try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue))
+        XCTAssertEqual(queue.advance(mode: .one, automatic: true), b)
+        XCTAssertEqual(queue.advance(mode: .one, automatic: false), d)
+        XCTAssertEqual(queue.previous(), b)
+        XCTAssertEqual(queue.upcoming, [d, extra, c, a])
+        queue.removeUpcoming(extra)
+        queue.setShuffle(true)
+        queue.setShuffle(false)
+        XCTAssertEqual(queue.upcoming, [d, c, a])
+    }
+
+    func testEnqueueInShuffleOnlyMovesRequestedSongAndKeepsSourceOrder() throws {
+        let songs = (0..<6).map { _ in UUID() }
+        var queue = PlaybackQueue(ids: songs)
+        var rng = FixtureRNG(state: 24)
+        queue.setShuffle(true, using: &rng)
+        let order = queue.upcoming
+        let extra = UUID()
+        queue.enqueue(order[3], at: .next)
+        queue.enqueue(extra, at: .last)
+        XCTAssertEqual(queue.upcoming, [order[3], order[0], order[1], order[2], order[4], extra])
+        XCTAssertTrue(queue.isShuffled)
+        XCTAssertEqual(try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue)), queue)
+        queue.setShuffle(false)
+        XCTAssertEqual(queue.upcoming, Array(songs.dropFirst()) + [extra])
+    }
+
+    func testQueueWithoutManualOrderFlagStillDecodes() throws {
+        let original = PlaybackQueue(ids: [UUID(), UUID()])
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? [String: Any])
+        json.removeValue(forKey: "hasManualOrder")
+        let data = try JSONSerialization.data(withJSONObject: json)
+        XCTAssertEqual(try JSONDecoder().decode(PlaybackQueue.self, from: data), original)
+    }
+
     func testJumpSkipsPendingItemsWithoutInventingHistory() {
         let songs = (0..<5).map { _ in UUID() }
         var queue = PlaybackQueue(ids: songs, start: songs[0])

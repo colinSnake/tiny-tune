@@ -8,6 +8,131 @@ import XCTest
 
 final class PlaybackResumeTests: XCTestCase {
     @MainActor
+    func testTimedPausePreservesPositionAndDoesNotRecordPausedNavigation() async throws {
+        let store = try tempStore()
+        let audio = try fixture(store, "timed-pause")
+        let songs = try [track("First"), track("Second")]
+        try seed(store, ids: songs.map(\.id), currentID: songs[0].id, position: 2, repeatMode: .off)
+        let player = Player(snapshotStore: store)
+        var started: [UUID] = []
+        player.onPlaybackStarted = { started.append($0) }
+        player.volume = 0
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        defer { player.pause() }
+        player.restoreCheckpoint(tracks: songs)
+        XCTAssertTrue(started.isEmpty)
+        player.resume()
+        try await wait { player.phase == .playing }
+        player.setSleepTimer(.deadline(.now.addingTimeInterval(0.1)))
+        player.setSleepTimer(nil)
+        try await Task.sleep(for: .milliseconds(220))
+        XCTAssertEqual(player.phase, .playing)
+        player.setSleepTimer(.deadline(.now.addingTimeInterval(0.15)))
+        try await wait { player.phase == .paused }
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertGreaterThan(player.position, 2)
+        XCTAssertEqual(try store.load()?.position, player.position)
+        XCTAssertEqual(player.upcoming.map(\.id), [songs[1].id])
+        player.setSleepTimer(.trackEnd)
+        player.next()
+        try await wait { player.current?.id == songs[1].id && player.phase == .paused }
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(started, [songs[0].id])
+    }
+
+    @MainActor
+    func testSleepAtTrackEndOverridesRepeatAndKeepsQueue() async throws {
+        let store = try tempStore()
+        let audio = try fixture(store, "end-of-track", seconds: 1)
+        let songs = try [track("First"), track("Second")]
+        let player = Player(snapshotStore: store)
+        player.volume = 0
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        defer { player.pause() }
+        player.cyclePlaybackMode()
+        player.playAll(songs)
+        try await wait { player.phase == .playing }
+        player.setSleepTimer(.trackEnd)
+        try await wait { player.phase == .ended }
+        XCTAssertNil(player.sleepTimer)
+        XCTAssertEqual(player.mode, .repeatOne)
+        XCTAssertEqual(player.current?.id, songs[0].id)
+        XCTAssertEqual(player.upcoming.map(\.id), [songs[1].id])
+        XCTAssertTrue(try XCTUnwrap(store.load()).ended)
+    }
+
+    @MainActor
+    func testEditingQueueWhilePausedSurvivesRestoreAndBrowsingSongs() async throws {
+        let store = try tempStore()
+        let audio = try fixture(store, "edit-queue")
+        let songs = try [track("Current"), track("Album"), track("Request"), track("Last")]
+        let player = Player(snapshotStore: store)
+        player.volume = 0
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        player.playAll(Array(songs.prefix(2)), allowsSongsHandoff: true)
+        try await wait { player.phase == .playing && player.seekingAvailable }
+        player.pause()
+        player.seek(4)
+        try await wait { player.position >= 3.9 }
+        XCTAssertFalse(player.enqueue(songs[0], at: .next))
+        XCTAssertTrue(player.enqueue(songs[2], at: .next))
+        XCTAssertTrue(player.enqueue(songs[3], at: .last))
+        player.moveUpcoming(songs[1].id, to: .last)
+        player.continueInSongs(songs)
+        let expected = [songs[2].id, songs[3].id, songs[1].id]
+        XCTAssertEqual(player.phase, .paused)
+        XCTAssertEqual(player.upcoming.map(\.id), expected)
+        XCTAssertEqual(player.position, 4, accuracy: 0.1)
+
+        let restored = Player(snapshotStore: store)
+        restored.volume = 0
+        restored.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        defer { restored.pause() }
+        restored.restoreCheckpoint(tracks: songs)
+        XCTAssertEqual(restored.current?.id, songs[0].id)
+        XCTAssertEqual(restored.phase, .paused)
+        XCTAssertEqual(restored.position, 4, accuracy: 0.1)
+        restored.play(songs[0], in: songs, allowsSongsHandoff: true)
+        restored.continueInSongs(songs)
+        try await wait { restored.phase == .playing }
+        XCTAssertEqual(restored.upcoming.map(\.id), expected)
+        restored.next()
+        try await wait { restored.current?.id == songs[2].id && restored.phase == .playing }
+        XCTAssertEqual(restored.upcoming.map(\.id), Array(expected.dropFirst()))
+    }
+
+    @MainActor
+    func testEnqueueFromIdleWaitsForPlayAndGuardsInFlightAdvance() async throws {
+        let store = try tempStore()
+        let audio = try fixture(store, "idle-queue")
+        let songs = try [track("First"), track("Second"), track("Third")]
+        let player = Player(snapshotStore: store)
+        player.enqueue(songs[1], at: .last)
+        player.enqueue(songs[0], at: .next)
+        XCTAssertNil(player.current)
+        XCTAssertEqual(player.phase, .idle)
+        XCTAssertTrue(player.hasContext)
+        let probe = CandidateProbe(resources: [songs[0].id: audio], suspended: songs[0].id)
+        let restored = Player(snapshotStore: store)
+        restored.volume = 0
+        restored.configure { try await probe.open($0.id) }
+        defer { restored.pause() }
+        restored.restoreCheckpoint(tracks: songs)
+        XCTAssertEqual(restored.upcoming.map(\.id), [songs[0].id, songs[1].id])
+        restored.resume()
+        try await waitForCandidate(probe)
+        XCTAssertFalse(restored.enqueue(songs[2], at: .next))
+        await probe.releaseSuspended()
+        try await wait { restored.phase == .playing }
+        XCTAssertEqual(restored.current?.id, songs[0].id)
+        XCTAssertTrue(restored.enqueue(songs[2], at: .next))
+        XCTAssertEqual(restored.phase, .playing)
+        XCTAssertEqual(restored.upcoming.map(\.id), [songs[2].id, songs[1].id])
+        restored.removeTracks([songs[2].id])
+        XCTAssertEqual(restored.upcoming.map(\.id), [songs[1].id])
+    }
+
+    @MainActor
     func testSingleTrackAlbumContinuesNaturallyInSongsOrder() async throws {
         let store = try tempStore()
         let songs = try [track("Before"), track("Album song"), track("Missing"), track("Tail Z"), track("Tail A")]
@@ -61,6 +186,30 @@ final class PlaybackResumeTests: XCTestCase {
         player.removeUpcoming(songs[1].id)
         player.continueInSongs([songs[0], songs[2], songs[1]])
         XCTAssertEqual(player.upcoming.map(\.id), [songs[2].id], "Reopening Songs does not overwrite an edited queue")
+    }
+
+    @MainActor
+    func testPausedSameTrackSelectionEnablesSongsHandoffAndContinues() async throws {
+        let store = try tempStore()
+        let songs = try [track("Search current", duration: 1), track("Library next")]
+        let short = try fixture(store, "paused-search-current", seconds: 1)
+        let long = try fixture(store, "paused-search-next")
+        let player = Player(snapshotStore: store)
+        player.volume = 0
+        player.configure { track in
+            let url = track.id == songs[0].id ? short : long
+            return PlayableResource(url: url, retaining: url)
+        }
+        defer { player.pause() }
+
+        player.play(songs[0], in: [songs[0]])
+        try await wait { player.phase == .playing }
+        player.pause()
+        player.play(songs[0], in: [songs[0]], allowsSongsHandoff: true)
+        player.continueInSongs(songs)
+
+        XCTAssertEqual(player.upcoming.map(\.id), [songs[1].id])
+        try await wait { player.current?.id == songs[1].id && player.phase == .playing }
     }
 
     @MainActor
@@ -1074,7 +1223,9 @@ final class PlaybackResumeTests: XCTestCase {
         let player = Player(snapshotStore: store)
         player.configure { try await probe.open($0.id) }
         player.restoreCheckpoint(tracks: songs)
+        player.setSleepTimer(.deadline(.now.addingTimeInterval(60)))
         player.removeTracks([songs[0].id])
+        XCTAssertNil(player.sleepTimer)
         player.resume()
         try await wait { player.phase != .loading }
         XCTAssertEqual(player.current?.id, songs[2].id)

@@ -19,6 +19,11 @@ public enum PlaybackPhase: Sendable { case idle, loading, playing, paused, ended
 
 public enum PlaybackMode: Sendable { case sequential, repeatOne, shuffle }
 
+public enum SleepTimer: Equatable, Sendable {
+    case deadline(Date)
+    case trackEnd
+}
+
 @Observable @MainActor
 public final class Player {
     public typealias Resolver = @Sendable (Track) async throws -> PlayableResource
@@ -32,6 +37,9 @@ public final class Player {
     private var repeatMode: RepeatMode { mode == .repeatOne ? .one : .off }
     public private(set) var seekingAvailable = false
     public private(set) var skippedTrackCount = 0
+    public private(set) var sleepTimer: SleepTimer?
+    @ObservationIgnored private var sleepTask: Task<Void, Never>?
+    @ObservationIgnored public var onPlaybackStarted: ((UUID) -> Void)?
     public var exhaustedCandidates: Bool { retryDirection != nil }
     public var volume: Double = 1 { didSet { engine.volume = Float(max(0, min(1, volume))) } }
 
@@ -131,6 +139,22 @@ public final class Player {
 
     public func configure(resolver: @escaping Resolver) { self.resolver = resolver }
 
+    /// Session only. A timed stop can span multiple songs. A track stop belongs to this song.
+    public func setSleepTimer(_ timer: SleepTimer?) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        sleepTimer = timer
+        guard case .deadline(let date) = timer else { return }
+        sleepTask = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(max(0, date.timeIntervalSinceNow))) }
+            catch { return }
+            guard let self, !Task.isCancelled, self.sleepTimer == timer else { return }
+            self.sleepTimer = nil
+            self.sleepTask = nil
+            self.pause()
+        }
+    }
+
     public func connectSystemControls() {
         guard clock == nil else { return }
         clock = engine.addPeriodicTimeObserver(forInterval: .init(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] _ in
@@ -192,6 +216,10 @@ public final class Player {
     /// Activating the paused song from any list resumes its existing queue.
     public func play(_ track: Track, in collection: [Track], allowsSongsHandoff: Bool = false) {
         if phase == .paused, current?.id == track.id {
+            if allowsSongsHandoff, songsHandoff == nil, !queue.hasManualOrder {
+                songsHandoff = SongsHandoff()
+                checkpoint()
+            }
             resume()
             return
         }
@@ -255,7 +283,9 @@ public final class Player {
 
     private func reachedEnd(_ epoch: UUID) {
         guard generation == epoch, phase == .playing else { return }
-        guard !navigate(.automatic, sound: true) else { return }
+        if sleepTimer == .trackEnd {
+            setSleepTimer(nil)
+        } else if navigate(.automatic, sound: true) { return }
         wantsSound = false
         engine.pause()
         phase = .ended
@@ -316,6 +346,30 @@ public final class Player {
         else if position >= duration { position = 0 }
     }
 
+    /// A navigation cursor owns a snapshot until the destination resolves. Editing it
+    /// mid-switch would lose the user's change when that snapshot commits.
+    public func canEnqueue(_ id: UUID) -> Bool {
+        phase != .loading && current?.id != id
+    }
+
+    @discardableResult
+    public func enqueue(_ track: Track, at placement: PlaybackQueue.Placement) -> Bool {
+        guard canEnqueue(track.id), queue.enqueue(track.id, at: placement) else { return false }
+        tracks[track.id] = track
+        // Browsing Songs must not discard a deliberately arranged queue.
+        songsHandoff = nil
+        hasCheckpointContext = true
+        updateUpcoming()
+        checkpoint()
+        publishSystemState()
+        return true
+    }
+
+    public func moveUpcoming(_ id: UUID, to placement: PlaybackQueue.Placement) {
+        guard let track = tracks[id], queue.upcoming.contains(id) else { return }
+        enqueue(track, at: placement)
+    }
+
     public func removeUpcoming(_ id: UUID) {
         guard queue.upcoming.contains(id) else { return }
         songsHandoff?.checkpoint.excludedTrackIDs.insert(id)
@@ -334,6 +388,7 @@ public final class Player {
             clearItem()
             resetNavigation()
             self.current = nil
+            setSleepTimer(nil)
             phase = .idle
             wantsSound = false
             position = 0
@@ -435,6 +490,7 @@ public final class Player {
 
     private func load(_ track: Track, from start: Double = 0) {
         resetNavigation()
+        if sleepTimer == .trackEnd, current?.id != track.id { setSleepTimer(nil) }
         current = track
         position = start
         duration = track.duration
@@ -502,6 +558,7 @@ public final class Player {
                     return
                 }
                 queue = selected
+                if sleepTimer == .trackEnd, current?.id != id { setSleepTimer(nil) }
                 current = track
                 position = 0
                 duration = track.duration
@@ -538,6 +595,7 @@ public final class Player {
         engine.play()
         phase = .playing
         publishSystemState()
+        if let current { onPlaybackStarted?(current.id) }
     }
 
     private func mediaFailed() {
