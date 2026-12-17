@@ -338,6 +338,11 @@ struct NowPlayingView: View {
     let app: AppState
     #if os(iOS)
     let showQueue: () -> Void
+    @ScaledMetric(relativeTo: .title) private var songTitleSize = 32.0
+    @ScaledMetric(relativeTo: .body) private var artistSize = 19.0
+    #else
+    @ScaledMetric(relativeTo: .title) private var songTitleSize = 28.0
+    @ScaledMetric(relativeTo: .body) private var artistSize = 17.0
     #endif
     let showSources: () -> Void
     private var player: Player { app.player }
@@ -392,7 +397,7 @@ struct NowPlayingView: View {
                     if horizontal {
                         HStack(alignment: .center, spacing: 34) {
                             record(width: width)
-                            detail.frame(minWidth: 254, maxWidth: 370)
+                            detail.frame(minWidth: 300, maxWidth: 428)
                         }
                     } else {
                         stackedContent(recordWidth: width)
@@ -436,12 +441,13 @@ struct NowPlayingView: View {
 
     private func recordWidth(for height: CGFloat, horizontal: Bool) -> CGFloat {
         #if os(macOS)
-        // Reserve room for the heading and several lyric lines in the stacked layout.
-        // Below this budget the artwork stays legible and the body remains scrollable.
-        let available = height - (horizontal ? 32 : 200)
+        // Reserve space for the heading and five lyric lines when stacked.
+        let available = height - (horizontal ? 32 : 310)
         return min(recordMaxWidth, max(144, available))
         #else
-        recordMaxWidth
+        // Keep the lyrics above the fixed controls on shorter phones. At the
+        // minimum size the record stays recognizable and the page can scroll.
+        return NowPlayingRecord.phoneWidth(availableHeight: height, maximum: recordMaxWidth)
         #endif
     }
 
@@ -479,9 +485,16 @@ struct NowPlayingView: View {
     private var songHeading: some View {
         VStack(alignment: .center, spacing: 4) {
             Text(player.current?.metadata.title ?? String(localized: "Ready to Play", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
-                .font(.title.bold()).accessibilityAddTraits(.isHeader)
+                .font(.system(size: songTitleSize, weight: .bold))
+                .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                .minimumScaleFactor(textSize.isAccessibilitySize ? 1 : 0.82)
+                .accessibilityAddTraits(.isHeader)
             if let artist = player.current?.displayArtist {
-                Text(artist).font(.body).foregroundStyle(TuneTheme.secondary)
+                Text(artist)
+                    .font(.system(size: artistSize))
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                    .minimumScaleFactor(textSize.isAccessibilitySize ? 1 : 0.85)
+                    .foregroundStyle(TuneTheme.secondary)
             }
         }
     }
@@ -506,7 +519,11 @@ struct NowPlayingView: View {
     private func stackedContent(recordWidth: CGFloat) -> some View {
         VStack(spacing: 12) {
             record(width: recordWidth)
+            #if os(macOS)
+            detail.frame(maxWidth: 426)
+            #else
             detail.frame(maxWidth: 366)
+            #endif
             Spacer(minLength: 24)
         }
     }
@@ -944,6 +961,11 @@ private struct TrackLyricsPanel: View {
     let track: Track
     let inline: Bool
     var previewPosition: Double?
+    #if os(macOS)
+    @ScaledMetric(relativeTo: .subheadline) private var plainLyricSize = 19.0
+    #else
+    @ScaledMetric(relativeTo: .subheadline) private var plainLyricSize = 18.0
+    #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var content = Content.loading
     @State private var loadRevision = 0
@@ -1006,7 +1028,9 @@ private struct TrackLyricsPanel: View {
             let document = lyrics.document
             Group {
                 if document.cues.isEmpty {
-                    Text(document.plainText).font(.subheadline).foregroundStyle(TuneTheme.secondary).lineLimit(5)
+                    Text(document.plainText)
+                        .font(.system(size: plainLyricSize)).lineSpacing(10)
+                        .foregroundStyle(TuneTheme.secondary).lineLimit(5)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                 } else {

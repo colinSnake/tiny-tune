@@ -4,21 +4,35 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-class MacOSLyricsTypographyTests(unittest.TestCase):
-    def test_following_lyrics_larger_on_macos_without_changing_iphone(self):
+class NowPlayingTypographyTests(unittest.TestCase):
+    def test_following_lyrics_scale_on_mac_and_iphone(self):
         source = (ROOT / 'packages/TinytuneKit/Sources/DesignSystem/NowPlayingLyrics.swift').read_text()
         metrics = source.split('public struct NowPlayingLyricStrip: View', 1)[1].split('@Environment', 1)[0]
         self.assertIn('#if os(macOS)', metrics)
         mac, iphone = metrics.split('#else', 1)
-        for fragment in ('private var inactiveSize = 15.0', 'private var currentSize = 18.0',
-                         'private var rowHeight = 32.0'):
+        for fragment in ('private var inactiveSize = 19.0', 'private var currentSize = 23.0',
+                         'private var rowHeight = 40.0'):
             self.assertIn(fragment, mac)
-        self.assertIn('private var rowHeight = 28.0', iphone)
+        self.assertIn('private var inactiveSize = 18.0', iphone)
+        self.assertIn('private var currentSize = 21.0', iphone)
+        self.assertIn('static let phoneRowHeight: CGFloat = 36', source)
+        self.assertIn('private var rowHeight = NowPlayingLyricWindow.phoneRowHeight', iphone)
         line = source.split('private func line(', 1)[1]
-        mac, iphone = line.split('#else', 1)
-        self.assertIn('.font(.system(size: emphasized ? currentSize : inactiveSize,', mac)
-        self.assertIn('weight: emphasized ? .semibold : .regular)', mac)
-        self.assertIn('.minimumScaleFactor(0.86)', mac)
-        self.assertIn('.font(emphasized ? .body.weight(.semibold) : .subheadline)', iphone)
+        self.assertIn('.font(.system(size: emphasized ? currentSize : inactiveSize,', line)
+        self.assertIn('weight: emphasized ? .semibold : .regular)', line)
+        self.assertIn('.minimumScaleFactor(textSize.isAccessibilitySize ? 1 : 0.76)', line)
         self.assertIn('.lineLimit(1)', line)
         self.assertIn('static let visibleLineCount = 5', source)
+
+    def test_now_playing_heading_uses_platform_metrics(self):
+        source = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()
+        player = source.split('struct NowPlayingView: View', 1)[1].split('struct QueueView: View', 1)[0]
+        iphone, mac = player.split('#else', 1)
+        self.assertIn('private var songTitleSize = 28.0', mac)
+        self.assertIn('private var artistSize = 17.0', mac)
+        self.assertIn('private var songTitleSize = 32.0', iphone)
+        self.assertIn('private var artistSize = 19.0', iphone)
+        self.assertIn('detail.frame(minWidth: 300, maxWidth: 428)', player)
+        heading = player.split('private var songHeading: some View', 1)[1].split('private var feedback:', 1)[0]
+        self.assertIn('.font(.system(size: songTitleSize, weight: .bold))', heading)
+        self.assertIn('.font(.system(size: artistSize))', heading)

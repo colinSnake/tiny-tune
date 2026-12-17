@@ -78,6 +78,15 @@ enum TonearmProfile {
 }
 
 public struct NowPlayingRecord: View {
+    /// Reserve the heading, five lines and the gaps above the phone controls.
+    public static func phoneWidth(availableHeight: CGFloat, maximum: CGFloat) -> CGFloat {
+        let size = NowPlayingRecordGeometry.phone.size
+        let lyricHeight = CGFloat(NowPlayingLyricWindow.visibleLineCount) * NowPlayingLyricWindow.phoneRowHeight
+        let detailHeight = 130 + lyricHeight
+        let fitted = (availableHeight - detailHeight) * size.width / size.height
+        return min(maximum, max(160, fitted))
+    }
+
     private let artwork: URL?
     private let playing: Bool
     #if os(iOS)

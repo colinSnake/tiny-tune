@@ -57,7 +57,7 @@ class NowPlayingLayoutTests(unittest.TestCase):
         sizing = self.player.split('private func recordWidth(', 1)[1].split('private func usesWideLayout', 1)[0]
         self.assertIn('#if os(macOS)', sizing)
         self.assertIn('height', sizing)
-        self.assertRegex(sizing, r'#else\s+recordMaxWidth')
+        self.assertIn('NowPlayingRecord.phoneWidth(availableHeight: height, maximum: recordMaxWidth)', sizing)
 
     def test_phone_metadata_stays_next_to_record_with_flexible_space_below_lyrics(self):
         self.assertIn('private func stackedContent(recordWidth: CGFloat) -> some View', self.player)

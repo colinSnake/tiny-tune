@@ -1,9 +1,49 @@
 import CoreGraphics
 import Domain
 @testable import DesignSystem
+import SwiftUI
 import XCTest
 
 final class NowPlayingPresentationTests: XCTestCase {
+    @MainActor
+    func testPhoneRecordYieldsSpaceForLargerLyricsOnShortScreens() async {
+        let artSize = NowPlayingRecordGeometry.phone.size
+        let width = NowPlayingRecord.phoneWidth(availableHeight: 540, maximum: 340)
+        let lyrics = CGFloat(NowPlayingLyricWindow.visibleLineCount) * NowPlayingLyricWindow.phoneRowHeight
+        XCTAssertLessThan(width, 340)
+        XCTAssertGreaterThan(width, 240)
+        XCTAssertEqual(width * artSize.height / artSize.width + lyrics + 130, 540, accuracy: 0.1)
+        XCTAssertEqual(NowPlayingRecord.phoneWidth(availableHeight: 650, maximum: 340), 340)
+        XCTAssertEqual(NowPlayingRecord.phoneWidth(availableHeight: 260, maximum: 340), 160)
+    }
+
+    #if os(macOS)
+    @MainActor
+    func testLongLyricsKeepTheSameFiveRowHeightAtNarrowAndWideWidths() async throws {
+        let lyrics = LyricsDocument.parse((1...7).map { "[00:0\($0)]" + String(repeating: "一段长歌词", count: $0) }
+            .joined(separator: "\n"))
+        for width in [300, 428] {
+            let strip = NowPlayingLyricStrip(document: lyrics, position: 4)
+                .frame(width: CGFloat(width)).environment(\.dynamicTypeSize, .large)
+            let image = try XCTUnwrap(ImageRenderer(content: strip).cgImage)
+            XCTAssertEqual(image.width, width)
+            XCTAssertEqual(image.height, 200)
+        }
+    }
+    #endif
+
+    func testLyricEdgesSoftenSymmetricallyWithoutBlurringTheFocus() {
+        let lyrics = LyricsDocument.parse((1...8).map { "[00:0\($0)]Line \($0)" }.joined(separator: "\n"))
+        let middle = NowPlayingLyricWindow(document: lyrics, position: 4)
+        XCTAssertEqual(middle.visible.map(middle.softness), [1, 0.18, 0, 0.18, 1])
+        for position in 0...8 {
+            let window = NowPlayingLyricWindow(document: lyrics, position: Double(position))
+            XCTAssertEqual(window.softness(at: window.current ?? window.upcoming!), 0)
+        }
+        let short = NowPlayingLyricWindow(document: .parse("[00:01]A\n[00:02]B"), position: 1)
+        XCTAssertEqual(short.visible.map(short.softness), [0, 0])
+    }
+
     func testCoverRotatesClockwiseAndKeepsItsAngleAcrossPause() {
         let start = ContinuousClock.now
         var rotation = RecordLabelRotation()
@@ -102,7 +142,20 @@ final class NowPlayingPresentationTests: XCTestCase {
         XCTAssertEqual(gap.visible, [2, 3])
         let ending = NowPlayingLyricWindow(document: document, position: 12)
         XCTAssertNil(ending.current)
-        XCTAssertTrue(ending.visible.isEmpty)
+        XCTAssertEqual(ending.visible, [0, 2, 3], "Keep recent sung lines visible during the instrumental outro")
+
+        let longOutro = NowPlayingLyricWindow(document: LyricsDocument.parse("""
+        [00:02]第一句
+        [00:04]第二句
+        [00:06]第三句
+        [00:08]第四句
+        [00:10]第五句
+        [00:12]第六句
+        [00:14]最后一句
+        [00:16]
+        """), position: 18)
+        XCTAssertNil(longOutro.current)
+        XCTAssertEqual(longOutro.visible, [2, 3, 4, 5, 6])
     }
 
     func testLyricContextHandlesPlainTextAndShortSongsWithoutSyntheticRows() {
