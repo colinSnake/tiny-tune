@@ -1,5 +1,10 @@
 import Domain
 import SwiftUI
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 struct NowPlayingLyricWindow: Equatable {
     static let visibleLineCount = 5
@@ -8,6 +13,28 @@ struct NowPlayingLyricWindow: Equatable {
     let current: Int?
     let upcoming: Int?
     let visible: [Int]
+
+    /// Keep the highlighted cue in view when the Mac window cannot fit all five.
+    var compactVisible: [Int] {
+        guard visible.count > 3 else { return visible }
+        let focus = (current ?? upcoming).flatMap { visible.firstIndex(of: $0) } ?? (visible.count - 1)
+        let start = min(max(focus - 1, 0), visible.count - 3)
+        return Array(visible[start..<(start + 3)])
+    }
+
+    /// Empty cues don't occupy a row. Reserve the largest number of wrapped
+    /// cues that can be visible together, even when they occur late in a song.
+    static func maxWrappedRows(in document: LyricsDocument, needsWrap: (String) -> Bool) -> Int {
+        var rows: [Bool] = []
+        var maximum = 0
+        for cue in document.cues where !cue.lines.isEmpty {
+            rows.append(cue.lines.count > 1 || needsWrap(cue.lines[0]))
+            if rows.count > visibleLineCount { rows.removeFirst() }
+            maximum = max(maximum, rows.count(where: { $0 }))
+            if maximum == visibleLineCount { break }
+        }
+        return maximum
+    }
 
     /// Keep the first/last sung line legible even when the window cannot scroll further.
     func softness(at index: Int) -> Double {
@@ -43,7 +70,7 @@ struct NowPlayingLyricWindow: Equatable {
     }
 }
 
-/// Five-line, automatically following preview; transcript management stays in the separate lyrics panel.
+/// Five-cue, automatically following preview; transcript management stays in the separate lyrics panel.
 public struct NowPlayingLyricStrip: View {
     private let document: LyricsDocument
     private let window: NowPlayingLyricWindow
@@ -60,6 +87,7 @@ public struct NowPlayingLyricStrip: View {
     @ScaledMetric(relativeTo: .body) private var currentSize = 21.0
     @ScaledMetric(relativeTo: .body) private var rowHeight = NowPlayingLyricWindow.phoneRowHeight
     #endif
+    @State private var wrappedRows = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -76,18 +104,66 @@ public struct NowPlayingLyricStrip: View {
     }
 
     public var body: some View {
-        VStack(alignment: .center, spacing: 0) {
-            ForEach(window.visible, id: \.self) { index in
-                line(index)
-                    .transition(reduceMotion || !animates ? .identity : .asymmetric(
-                        insertion: .offset(y: rowHeight).combined(with: .opacity),
-                        removal: .offset(y: -rowHeight).combined(with: .opacity)))
+        Group {
+            #if os(macOS)
+            ViewThatFits(in: .vertical) {
+                rows(window.visible, capacity: NowPlayingLyricWindow.visibleLineCount)
+                rows(window.compactVisible, capacity: 3)
             }
+            #else
+            rows(window.visible, capacity: NowPlayingLyricWindow.visibleLineCount)
+            #endif
         }
-        .frame(height: CGFloat(NowPlayingLyricWindow.visibleLineCount) * rowHeight)
         .clipped()
         .animation(reduceMotion || !animates ? nil : .easeOut(duration: 0.23), value: window)
-        .accessibilityElement(children: .contain)
+        .onGeometryChange(for: LyricMeasure.self) { [document, currentSize] proxy in
+            LyricMeasure(document: document, width: proxy.size.width, size: currentSize)
+        } action: { measure in
+            guard measure.width > 0 else { return }
+            #if os(macOS)
+            let font = NSFont.systemFont(ofSize: measure.size, weight: .semibold)
+            #else
+            let font = UIFont.systemFont(ofSize: measure.size, weight: .semibold)
+            #endif
+            wrappedRows = NowPlayingLyricWindow.maxWrappedRows(in: measure.document) { text in
+                (text as NSString).size(withAttributes: [.font: font]).width > measure.width
+            }
+        }
+    }
+
+    private struct LyricMeasure: Equatable, Sendable {
+        let document: LyricsDocument
+        let width: CGFloat
+        let size: CGFloat
+    }
+
+    // Reserve space for wrapping across the song using the same fonts and padding as the live rows.
+    private func rows(_ indices: [Int], capacity: Int) -> some View {
+        ZStack {
+            VStack(spacing: 0) {
+                ForEach(0..<capacity, id: \.self) { row in
+                    lyricText(row < wrappedRows ? "歌\n词" : "歌", emphasized: row == 0)
+                }
+            }
+            .hidden()
+            .accessibilityHidden(true)
+            VStack(spacing: 0) {
+                ForEach(indices, id: \.self) { index in
+                    line(index).transition(transition(for: index))
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func transition(for index: Int) -> AnyTransition {
+        guard animates, !reduceMotion else { return .identity }
+        // After an interlude, earlier lines reappear above the current cue.
+        // Bringing them up from below would pass through the highlighted text.
+        let isEarlier = index < (window.current ?? window.upcoming ?? index)
+        let offset = isEarlier ? -2 * rowHeight : rowHeight
+        return .asymmetric(insertion: .offset(y: offset).combined(with: .opacity),
+                           removal: .offset(y: -rowHeight).combined(with: .opacity))
     }
 
     @ViewBuilder
@@ -106,16 +182,26 @@ public struct NowPlayingLyricStrip: View {
         let emphasized = index == window.current
         let soften = !reduceTransparency && contrast != .increased && !textSize.isAccessibilitySize
         let amount = soften ? window.softness(at: index) : 0
-        return Text(document.cues[index].lines.joined(separator: " · "))
+        let text = document.cues[index].lines.joined(separator: "\n")
+        return lyricText(text, emphasized: emphasized)
+            .blur(radius: amount * 0.85)
+            .opacity(1 - amount * 0.59)
+            .accessibilityAddTraits(emphasized ? .isSelected : [])
+    }
+
+    private func lyricText(_ text: String, emphasized: Bool) -> some View {
+        Text(text)
             .font(.system(size: emphasized ? currentSize : inactiveSize,
                           weight: emphasized ? .semibold : .regular))
             .minimumScaleFactor(textSize.isAccessibilitySize ? 1 : 0.76)
             .foregroundStyle(emphasized ? TuneTheme.accent : TuneTheme.secondary)
             .multilineTextAlignment(.center)
-            .lineLimit(1)
-            .blur(radius: amount * 0.85)
-            .opacity(1 - amount * 0.59)
-            .accessibilityAddTraits(emphasized ? .isSelected : [])
-            .frame(maxWidth: .infinity, minHeight: rowHeight, maxHeight: rowHeight, alignment: .center)
+            .lineLimit(2)
+            .lineSpacing(1)
+            // Animate the row's position without cross-fading two copies of its text.
+            .contentTransition(.identity)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: rowHeight)
     }
 }

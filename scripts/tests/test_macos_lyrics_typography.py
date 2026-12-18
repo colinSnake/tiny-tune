@@ -21,7 +21,9 @@ class NowPlayingTypographyTests(unittest.TestCase):
         self.assertIn('.font(.system(size: emphasized ? currentSize : inactiveSize,', line)
         self.assertIn('weight: emphasized ? .semibold : .regular)', line)
         self.assertIn('.minimumScaleFactor(textSize.isAccessibilitySize ? 1 : 0.76)', line)
-        self.assertIn('.lineLimit(1)', line)
+        self.assertIn('.lineLimit(2)', line)
+        self.assertNotIn('maxHeight: rowHeight', line)
+        self.assertIn('NSFont.systemFont(ofSize: measure.size, weight: .semibold)', source)
         self.assertIn('static let visibleLineCount = 5', source)
 
     def test_now_playing_heading_uses_platform_metrics(self):
@@ -32,7 +34,7 @@ class NowPlayingTypographyTests(unittest.TestCase):
         self.assertIn('private var artistSize = 17.0', mac)
         self.assertIn('private var songTitleSize = 32.0', iphone)
         self.assertIn('private var artistSize = 19.0', iphone)
-        self.assertIn('detail.frame(minWidth: 300, maxWidth: 428)', player)
+        self.assertIn('detail.frame(minWidth: 300, maxWidth: 428, maxHeight:', player)
         heading = player.split('private var songHeading: some View', 1)[1].split('private var feedback:', 1)[0]
         self.assertIn('.font(.system(size: songTitleSize, weight: .bold))', heading)
         self.assertIn('.font(.system(size: artistSize))', heading)

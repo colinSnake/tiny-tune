@@ -5,29 +5,89 @@ import SwiftUI
 import XCTest
 
 final class NowPlayingPresentationTests: XCTestCase {
-    @MainActor
-    func testPhoneRecordYieldsSpaceForLargerLyricsOnShortScreens() async {
-        let artSize = NowPlayingRecordGeometry.phone.size
-        let width = NowPlayingRecord.phoneWidth(availableHeight: 540, maximum: 340)
-        let lyrics = CGFloat(NowPlayingLyricWindow.visibleLineCount) * NowPlayingLyricWindow.phoneRowHeight
-        XCTAssertLessThan(width, 340)
-        XCTAssertGreaterThan(width, 240)
-        XCTAssertEqual(width * artSize.height / artSize.width + lyrics + 130, 540, accuracy: 0.1)
-        XCTAssertEqual(NowPlayingRecord.phoneWidth(availableHeight: 650, maximum: 340), 340)
-        XCTAssertEqual(NowPlayingRecord.phoneWidth(availableHeight: 260, maximum: 340), 160)
+    func testStackedRecordYieldsSpaceForWrappedLyricsOnBothPlatforms() {
+        for (art, minimum, maximum) in [(NowPlayingRecordGeometry.phone, CGFloat(160), CGFloat(340)),
+                                        (NowPlayingRecordGeometry(), CGFloat(144), CGFloat(366))] {
+            let width = art.fittedWidth(height: 230, minimum: minimum, maximum: maximum)
+            let wrapped = art.fittedWidth(height: 165, minimum: minimum, maximum: maximum)
+            XCTAssertEqual(width * art.size.height / art.size.width, 230, accuracy: 0.1)
+            XCTAssertEqual(wrapped * art.size.height / art.size.width, 165, accuracy: 0.1)
+            XCTAssertLessThan(wrapped, width)
+            XCTAssertEqual(art.fittedWidth(height: 440, minimum: minimum, maximum: maximum), maximum)
+            XCTAssertEqual(art.fittedWidth(height: -50, minimum: minimum, maximum: maximum), minimum)
+        }
+        #if os(macOS)
+        XCTAssertEqual(NowPlayingRecord.stackedWidth(availableHeight: 495, detailHeight: 315, maximum: 366), 200)
+        #endif
+    }
+
+    func testReservedRowsCountOnlySimultaneouslyVisibleLongAndBilingualCues() {
+        let lyrics = LyricsDocument.parse("""
+        [00:01]开头的长句
+        [00:02]短句
+        [00:03]短句
+        [00:04]短句
+        [00:05]短句
+        [00:06]末尾的长句
+        [00:07]
+        [00:08]The river
+        [00:08]河流
+        [00:09]再接一句长句
+        """)
+        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: lyrics) { $0.count > 2 }, 3)
+        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: lyrics) { _ in false }, 1)
+        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: lyrics) { _ in true }, 5)
+        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: .parse("[00:01]短句")) { _ in false }, 0)
+        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: .parse("纯文本")) { _ in true }, 0)
+    }
+
+    func testCompactLyricsKeepFirstMiddleAndLastSungCuesAndSkipInstrumentalGaps() {
+        let document = LyricsDocument.parse("""
+        [00:01]一
+        [00:02]二
+        [00:03]
+        [00:04]三
+        [00:05]四
+        [00:06]五
+        [00:07]六
+        [00:08]
+        """)
+        func compact(at time: Double) -> [Int] {
+            NowPlayingLyricWindow(document: document, position: time).compactVisible
+        }
+        XCTAssertEqual(compact(at: 0), [0, 1, 3])
+        XCTAssertEqual(compact(at: 1), [0, 1, 3])
+        XCTAssertEqual(compact(at: 3), [3, 4, 5])
+        XCTAssertEqual(compact(at: 5), [3, 4, 5])
+        XCTAssertEqual(compact(at: 7), [4, 5, 6])
+        XCTAssertEqual(compact(at: 8), [4, 5, 6])
+        let single = NowPlayingLyricWindow(document: .parse("[00:01]一句"), position: 1)
+        XCTAssertEqual(single.compactVisible, [0])
     }
 
     #if os(macOS)
     @MainActor
-    func testLongLyricsKeepTheSameFiveRowHeightAtNarrowAndWideWidths() async throws {
-        let lyrics = LyricsDocument.parse((1...7).map { "[00:0\($0)]" + String(repeating: "一段长歌词", count: $0) }
+    func testMacLyricStripExpandsForLongAndBilingualCuesAtBothWidths() async throws {
+        let short = LyricsDocument.parse((1...5).map { "[00:0\($0)]短句" }.joined(separator: "\n"))
+        let long = LyricsDocument.parse((1...5).map { "[00:0\($0)]" + String(repeating: "一段长歌词", count: 5) }
             .joined(separator: "\n"))
         for width in [300, 428] {
-            let strip = NowPlayingLyricStrip(document: lyrics, position: 4)
-                .frame(width: CGFloat(width)).environment(\.dynamicTypeSize, .large)
-            let image = try XCTUnwrap(ImageRenderer(content: strip).cgImage)
-            XCTAssertEqual(image.width, width)
-            XCTAssertEqual(image.height, 200)
+            @MainActor func height(_ lyrics: LyricsDocument, at position: Double) throws -> Int {
+                let strip = NowPlayingLyricStrip(document: lyrics, position: position, animates: false)
+                    .frame(width: CGFloat(width)).environment(\.dynamicTypeSize, .large)
+                let image = try XCTUnwrap(ImageRenderer(content: strip).cgImage)
+                XCTAssertEqual(image.width, width)
+                return image.height
+            }
+            let baseline = try height(short, at: 3)
+            XCTAssertEqual(baseline, 200)
+            let wrapped = try height(long, at: 3)
+            XCTAssertGreaterThan(wrapped, baseline)
+            XCTAssertEqual(try height(long, at: 1), wrapped)
+            XCTAssertEqual(try height(long, at: 5), wrapped)
+            let bilingualStrip = LyricsDocument.parse((1...5).map { "[00:0\($0)]A short line\n[00:0\($0)]中文" }
+                .joined(separator: "\n"))
+            XCTAssertGreaterThan(try height(bilingualStrip, at: 3), baseline)
         }
     }
     #endif

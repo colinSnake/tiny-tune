@@ -474,33 +474,42 @@ struct NowPlayingView: View {
     }
 
     private var pageLayout: some View {
-        #if os(macOS)
-        // A sibling row reserves height outside the scroll viewport; a safe-area inset
-        // can still let macOS draw the scrolling content underneath the controls.
+        // Keep the controls outside the scroll viewport, even at large text sizes.
         VStack(spacing: 0) {
             scrollingContent
             controlBar
                 .fixedSize(horizontal: false, vertical: true)
         }
-        #else
-        scrollingContent
-            .safeAreaInset(edge: .bottom, spacing: 0) { controlBar }
-        #endif
     }
 
     private var scrollingContent: some View {
         GeometryReader { viewport in
-            let horizontal = usesWideLayout(at: viewport.size.width)
-            let width = recordWidth(for: viewport.size.height, horizontal: horizontal)
+            #if os(macOS)
+            // In short windows, a smaller record beside the lyrics leaves the full height for reading.
+            let compactWidth = viewport.size.width < 692
+            let horizontal = !textSize.isAccessibilitySize && (!compactWidth ||
+                (viewport.size.width >= 460 && viewport.size.height < 500))
+            let detailWidth: CGFloat = 426
+            #else
+            let compactWidth = false
+            let horizontal = false
+            let detailWidth: CGFloat = 366
+            #endif
             TuneScrollView {
                 Group {
                     if horizontal {
-                        HStack(alignment: .center, spacing: 34) {
-                            record(width: width)
-                            detail.frame(minWidth: 300, maxWidth: 428)
+                        HStack(alignment: .center, spacing: compactWidth ? 20 : 34) {
+                            record(width: min(recordMaxWidth, max(144, viewport.size.height - 32)))
+                            detail.frame(minWidth: 300, maxWidth: 428, maxHeight: max(0, viewport.size.height - 32))
                         }
                     } else {
-                        stackedContent(recordWidth: width)
+                        StackedPlayerLayout(availableHeight: viewport.size.height - 32, maximumWidth: recordMaxWidth) {
+                            record(width: recordMaxWidth)
+                            detail.frame(maxWidth: detailWidth)
+                                #if os(macOS)
+                                .frame(maxHeight: max(0, viewport.size.height - 32))
+                                #endif
+                        }
                     }
                 }
                 .frame(maxWidth: horizontal ? 828 : 426, minHeight: max(0, viewport.size.height - 32),
@@ -509,10 +518,11 @@ struct NowPlayingView: View {
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
             }
+            #if os(macOS)
+            .defaultScrollAnchor(.bottom)
+            #endif
         }
-        #if os(macOS)
         .clipped()
-        #endif
     }
 
     private var controlBar: some View {
@@ -539,26 +549,6 @@ struct NowPlayingView: View {
             .accessibilityIdentifier("now-playing-record")
     }
 
-    private func recordWidth(for height: CGFloat, horizontal: Bool) -> CGFloat {
-        #if os(macOS)
-        // Reserve space for the heading and five lyric lines when stacked.
-        let available = height - (horizontal ? 32 : 310)
-        return min(recordMaxWidth, max(144, available))
-        #else
-        // Keep the lyrics above the fixed controls on shorter phones. At the
-        // minimum size the record stays recognizable and the page can scroll.
-        return NowPlayingRecord.phoneWidth(availableHeight: height, maximum: recordMaxWidth)
-        #endif
-    }
-
-    private func usesWideLayout(at width: CGFloat) -> Bool {
-        #if os(macOS)
-        width >= 692 && !textSize.isAccessibilitySize
-        #else
-        false
-        #endif
-    }
-
     private var detail: some View {
         VStack(spacing: 12) {
             songHeading.frame(maxWidth: .infinity)
@@ -583,11 +573,15 @@ struct NowPlayingView: View {
     }
 
     private var songHeading: some View {
-        VStack(alignment: .center, spacing: 4) {
-            Text(player.current?.metadata.title ?? String(localized: "Ready to Play", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
+        let title = player.current?.metadata.title ?? String(localized: "Ready to Play", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
+        return VStack(alignment: .center, spacing: 4) {
+            Text(title)
                 .font(.system(size: songTitleSize, weight: .bold))
-                .lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                .minimumScaleFactor(textSize.isAccessibilitySize ? 1 : 0.82)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                #if os(macOS)
+                .help(Text(title))
+                #endif
                 .accessibilityAddTraits(.isHeader)
             if let artist = player.current?.displayArtist {
                 Text(artist)
@@ -613,18 +607,6 @@ struct NowPlayingView: View {
             }
         } else if let message = feedback.message {
             message.font(.subheadline).foregroundStyle(TuneTheme.secondary)
-        }
-    }
-
-    private func stackedContent(recordWidth: CGFloat) -> some View {
-        VStack(spacing: 12) {
-            record(width: recordWidth)
-            #if os(macOS)
-            detail.frame(maxWidth: 426)
-            #else
-            detail.frame(maxWidth: 366)
-            #endif
-            Spacer(minLength: 24)
         }
     }
 
@@ -681,6 +663,35 @@ struct NowPlayingView: View {
         }
     }
     #endif
+}
+
+/// Measure the heading and lyric strip before sizing the record in the same layout pass.
+private struct StackedPlayerLayout: Layout {
+    let availableHeight: CGFloat
+    let maximumWidth: CGFloat
+    private let spacing: CGFloat = 12
+
+    private func sizes(width: CGFloat, subviews: Subviews) -> (record: CGSize, detail: CGSize) {
+        let detail = subviews[1].sizeThatFits(.init(width: width, height: nil))
+        let recordWidth = NowPlayingRecord.stackedWidth(availableHeight: availableHeight - spacing,
+                                                       detailHeight: detail.height, maximum: min(width, maximumWidth))
+        let record = subviews[0].sizeThatFits(.init(width: recordWidth, height: nil))
+        return (record, detail)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? maximumWidth
+        let measured = sizes(width: width, subviews: subviews)
+        return CGSize(width: width, height: measured.record.height + spacing + measured.detail.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let measured = sizes(width: bounds.width, subviews: subviews)
+        subviews[0].place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top,
+                          proposal: ProposedViewSize(measured.record))
+        subviews[1].place(at: CGPoint(x: bounds.midX, y: bounds.minY + measured.record.height + spacing),
+                          anchor: .top, proposal: ProposedViewSize(measured.detail))
+    }
 }
 
 #if os(iOS)

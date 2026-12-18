@@ -35,6 +35,10 @@ struct NowPlayingRecordGeometry {
     static let phone = Self(size: CGSize(width: 360, height: 310), center: CGPoint(x: 180, y: 155),
                            radius: 135, labelRadius: 92)
 
+    func fittedWidth(height: CGFloat, minimum: CGFloat, maximum: CGFloat) -> CGFloat {
+        min(maximum, max(minimum, height * size.width / size.height))
+    }
+
     fileprivate var tonearmScale: CGFloat { radius / TonearmProfile.discRadius }
 
     private func fitted(_ point: CGPoint) -> CGPoint {
@@ -78,13 +82,14 @@ enum TonearmProfile {
 }
 
 public struct NowPlayingRecord: View {
-    /// Reserve the heading, five lines and the gaps above the phone controls.
-    public static func phoneWidth(availableHeight: CGFloat, maximum: CGFloat) -> CGFloat {
-        let size = NowPlayingRecordGeometry.phone.size
-        let lyricHeight = CGFloat(NowPlayingLyricWindow.visibleLineCount) * NowPlayingLyricWindow.phoneRowHeight
-        let detailHeight = 130 + lyricHeight
-        let fitted = (availableHeight - detailHeight) * size.width / size.height
-        return min(maximum, max(160, fitted))
+    /// Once the record reaches its minimum size, the surrounding page can scroll.
+    public nonisolated static func stackedWidth(availableHeight: CGFloat, detailHeight: CGFloat, maximum: CGFloat) -> CGFloat {
+        let height = availableHeight - detailHeight
+        #if os(macOS)
+        return NowPlayingRecordGeometry().fittedWidth(height: height, minimum: 144, maximum: maximum)
+        #else
+        return NowPlayingRecordGeometry.phone.fittedWidth(height: height, minimum: 160, maximum: maximum)
+        #endif
     }
 
     private let artwork: URL?

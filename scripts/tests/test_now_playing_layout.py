@@ -25,12 +25,10 @@ class NowPlayingLayoutTests(unittest.TestCase):
 
     def test_controls_are_pinned_outside_scrolling_content_even_without_lyrics(self):
         layout = self.player.split('private var pageLayout:', 1)
-        self.assertEqual(len(layout), 2, 'Use separate layouts for the Mac control row and the iOS inset')
-        mac, phone = layout[1].split('private var scrollingContent:', 1)[0].split('#else', 1)
-        self.assertIn('#if os(macOS)', mac)
-        self.assertRegex(mac, r'VStack\(spacing: 0\)\s*\{\s*scrollingContent\s+controlBar\s+\.fixedSize\(horizontal: false, vertical: true\)')
-        self.assertNotIn('safeAreaInset', mac)
-        self.assertRegex(phone, r'scrollingContent\s+\.safeAreaInset\(edge: \.bottom, spacing: 0\) \{ controlBar \}')
+        page = layout[1].split('private var scrollingContent:', 1)[0]
+        self.assertRegex(page, r'VStack\(spacing: 0\)\s*\{\s*scrollingContent\s+controlBar\s+\.fixedSize\(horizontal: false, vertical: true\)')
+        self.assertNotIn('safeAreaInset', page)
+        self.assertNotIn('#if', page)
         control_bar = self.player.split('private var controlBar:', 1)[1].split('private var recordMaxWidth:', 1)[0]
         self.assertIn('playbackControls', control_bar)
         controls = self.player.split('private var playbackControls:', 1)[1].split('private var songHeading:', 1)[0]
@@ -50,23 +48,30 @@ class NowPlayingLayoutTests(unittest.TestCase):
 
     def test_mac_record_adjusts_to_the_clipped_scroll_viewport(self):
         scroll = self.player.split('private var scrollingContent:', 1)[1].split('private var controlBar:', 1)[0]
-        self.assertIn('recordWidth(for: viewport.size.height, horizontal: horizontal)', scroll)
-        self.assertIn('record(width: width)', scroll)
-        self.assertIn('stackedContent(recordWidth: width)', scroll)
-        self.assertRegex(scroll, r'#if os\(macOS\)\s+\.clipped\(\)')
-        sizing = self.player.split('private func recordWidth(', 1)[1].split('private func usesWideLayout', 1)[0]
-        self.assertIn('#if os(macOS)', sizing)
-        self.assertIn('height', sizing)
-        self.assertIn('NowPlayingRecord.phoneWidth(availableHeight: height, maximum: recordMaxWidth)', sizing)
+        self.assertIn('viewport.size.width < 692', scroll)
+        self.assertIn('viewport.size.width >= 460 && viewport.size.height < 500', scroll)
+        self.assertIn('.defaultScrollAnchor(.bottom)', scroll)
+        self.assertIn('record(width: min(recordMaxWidth, max(144, viewport.size.height - 32)))', scroll)
+        self.assertIn('StackedPlayerLayout(availableHeight: viewport.size.height - 32', scroll)
+        self.assertIn('.clipped()', scroll)
 
-    def test_phone_metadata_stays_next_to_record_with_flexible_space_below_lyrics(self):
-        self.assertIn('private func stackedContent(recordWidth: CGFloat) -> some View', self.player)
-        content = self.player.split('private func stackedContent(recordWidth: CGFloat) -> some View', 1)[1].split('private var phoneTransportIconSize:', 1)[0]
-        self.assertIn('VStack(spacing: 12)', content)
-        self.assertLess(content.index('record'), content.index('detail.frame('))
-        self.assertLess(content.index('detail.frame('), content.index('Spacer(minLength: 24)'))
+    def test_stacked_layout_measures_detail_before_sizing_record_on_both_platforms(self):
+        content = self.player.split('StackedPlayerLayout(availableHeight:', 1)[1].split('private var controlBar:', 1)[0]
+        self.assertLess(content.index('record(width:'), content.index('detail.frame('))
+        sizing = self.player.split('private struct StackedPlayerLayout: Layout', 1)[1]
+        self.assertLess(sizing.index('subviews[1].sizeThatFits'), sizing.index('NowPlayingRecord.stackedWidth('))
+        self.assertIn('detailHeight: detail.height', sizing)
         detail = self.player.split('private var detail: some View', 1)[1].split('private var playbackControls:', 1)[0]
         self.assertIn('.padding(.top, 6)', detail)
+
+    def test_both_platforms_truncate_only_the_title_and_mac_reveals_it_on_hover(self):
+        heading = self.player.split('private var songHeading:', 1)[1].split('private var feedback:', 1)[0]
+        title = heading.split('Text(title)', 1)[1].split('if let artist', 1)[0]
+        self.assertIn('.lineLimit(1)', title)
+        self.assertIn('.truncationMode(.tail)', title)
+        self.assertNotIn('minimumScaleFactor', title)
+        self.assertRegex(title, r'#if os\(macOS\)\s+\.help\(Text\(title\)\)')
+        self.assertIn('.lineLimit(textSize.isAccessibilitySize ? nil : 2)', heading.split('Text(artist)', 1)[1])
 
     def test_mac_now_playing_keeps_metadata_and_lyrics_on_one_center_axis(self):
         detail = self.player.split('private var detail:', 1)[1].split('private var playbackControls:', 1)[0]
@@ -76,7 +81,7 @@ class NowPlayingLayoutTests(unittest.TestCase):
         self.assertLess(detail.index('songHeading'), detail.index('LyricsPanel'))
         song_heading = self.player.split('private var songHeading:', 1)[1].split('private var feedback:', 1)[0]
         self.assertIn('VStack(alignment: .center', song_heading)
-        self.assertIn('stackedContent', self.player.split('private var recordMaxWidth:', 1)[0])
+        self.assertIn('StackedPlayerLayout', self.player.split('private var recordMaxWidth:', 1)[0])
 
     def test_mac_volume_sits_after_queue_without_shifting_the_center_play_button(self):
         transport = self.player.split('private var transport: some View', 1)[1]
@@ -141,8 +146,16 @@ class NowPlayingLayoutTests(unittest.TestCase):
         source = (ROOT / 'packages/TinytuneKit/Sources/DesignSystem/NowPlayingLyrics.swift').read_text()
         self.assertIn('let visible: [Int]', source)
         self.assertIn('static let visibleLineCount = 5', source)
-        self.assertIn('ForEach(window.visible', source)
+        self.assertIn('rows(window.visible, capacity: NowPlayingLyricWindow.visibleLineCount)', source)
+        self.assertIn('rows(window.compactVisible, capacity: 3)', source)
+        self.assertIn('ViewThatFits(in: .vertical)', source)
+        self.assertIn(r'ForEach(indices, id: \.self)', source)
         self.assertIn('.multilineTextAlignment(.center)', source)
+        self.assertIn(r'lines.joined(separator: "\n")', source)
+        self.assertIn('.lineLimit(2)', source)
+        self.assertIn('.fixedSize(horizontal: false, vertical: true)', source)
+        self.assertIn('.contentTransition(.identity)', source)
+        self.assertIn('guard animates, !reduceMotion else { return .identity }', source)
         self.assertNotIn('line(window.current, emphasized: true)', source)
 
 
