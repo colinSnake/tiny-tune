@@ -2,6 +2,12 @@
 
 听页（Tinytune）是面向 iPhone 和 Mac 的原生本地音乐播放器。选择一个文件夹，即可按歌手、专辑和歌曲浏览与搜索。不需要账号或网络；音频保留在原处，应用只保存书签、索引和封面缩略数据。
 
+## 通过 USB 将音乐拷到 iPhone
+
+1. 用数据线连接并解锁 iPhone，在 Mac 访达中选择这台 iPhone，打开「文件」，将整个 `audio` 文件夹拖到「听页」。推荐结构为 `audio/歌手/歌名.mp3` 和同目录的 `歌名.lrc`。
+2. 拷贝完再启动听页。曲库为空时，首次检测到 `audio` 文件夹会扫描听页的共享文稿目录。全部通过时自动入库，有跳过项时先显示预览。取消或移除后，重新打开应用不会再次自动导入。
+3. 后续可在 iPhone「文件 → 我的 iPhone → 听页」整理文件，然后在听页「来源 → 本地音乐文件夹」点「扫描」或「重新扫描」，确认变更。移除来源保留原文件。删除听页 App 会一并删除其本地文稿，请保留 Mac 上的原件。
+
 ## 运行开发版
 
 1. 用 Xcode 打开 [`tinytune.xcworkspace`](tinytune.xcworkspace)。选择 **Tinytune-macOS → My Mac**，或 **Tinytune-iOS → iPhone 模拟器**，点击 Run（⌘R）。若之前运行过旧版，先退出旧版并执行 **Product → Clean Build Folder**，再从 Xcode 运行；Mac 新产物名为 `听页.app`。最低部署目标为 macOS 14 和 iOS 17，使用 Swift 6，不依赖第三方 Swift 包。实测工具链见[开发验证记录](docs/native-development-validation.md)。

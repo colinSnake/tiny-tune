@@ -82,13 +82,21 @@ enum TonearmProfile {
 }
 
 public struct NowPlayingRecord: View {
+    public nonisolated static var minimumStackedWidth: CGFloat {
+        #if os(macOS)
+        144
+        #else
+        160
+        #endif
+    }
+
     /// Once the record reaches its minimum size, the surrounding page can scroll.
     public nonisolated static func stackedWidth(availableHeight: CGFloat, detailHeight: CGFloat, maximum: CGFloat) -> CGFloat {
         let height = availableHeight - detailHeight
         #if os(macOS)
-        return NowPlayingRecordGeometry().fittedWidth(height: height, minimum: 144, maximum: maximum)
+        return NowPlayingRecordGeometry().fittedWidth(height: height, minimum: minimumStackedWidth, maximum: maximum)
         #else
-        return NowPlayingRecordGeometry.phone.fittedWidth(height: height, minimum: 160, maximum: maximum)
+        return NowPlayingRecordGeometry.phone.fittedWidth(height: height, minimum: minimumStackedWidth, maximum: maximum)
         #endif
     }
 

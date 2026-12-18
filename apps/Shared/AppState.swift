@@ -139,6 +139,10 @@ final class AppState {
                 }
                 publish(value, index: initialIndex)
                 scheduleCacheCleanup()
+                #if os(iOS)
+                starting = false
+                scanFirstTransferIfNeeded()
+                #endif
             } catch { storeFailure = true }
         }
     }
@@ -158,6 +162,35 @@ final class AppState {
             return false
         }
     }
+
+    #if os(iOS)
+    private static let localScanAttempted = "localMusic.didOfferFirstImport"
+
+    var localMusicSource: MusicSource? {
+        snapshot.sources.first(where: FolderAccess.isLocalMusic)
+    }
+
+    private func scanFirstTransferIfNeeded() {
+        guard canImport, snapshot.sources.isEmpty, listeningAvailable,
+              !UserDefaults.standard.bool(forKey: Self.localScanAttempted) else { return }
+        let audio = URL.documentsDirectory.appending(path: "audio", directoryHint: .isDirectory)
+        guard let values = try? audio.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+              values.isDirectory == true, values.isSymbolicLink != true else { return }
+        scanLocalMusic(firstTransfer: true)
+    }
+
+    func scanLocalMusic(firstTransfer: Bool = false) {
+        guard canImport else { return }
+        UserDefaults.standard.set(true, forKey: Self.localScanAttempted)
+        if let source = localMusicSource {
+            rescan(source)
+            return
+        }
+        let name = String(localized: "Local Music Folder", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
+        begin(name: name, selected: nil, saved: nil, target: nil,
+              local: FolderAccess.localMusic(named: name), firstTransfer: firstTransfer)
+    }
+    #endif
 
     func choose(_ target: MusicSource? = nil) {
         guard canImport else { return }
@@ -204,7 +237,8 @@ final class AppState {
         self.flow?.selectedRecovery = selected ? Set((flow.change?.recoverable ?? []).map(\.id)) : []
     }
 
-    private func begin(name: String, selected: URL?, saved: MusicSource?, target: MusicSource?, restoringRemoved: Bool = false) {
+    private func begin(name: String, selected: URL?, saved: MusicSource?, target: MusicSource?,
+                       restoringRemoved: Bool = false, local: SourceDraft? = nil, firstTransfer: Bool = false) {
         guard canImport else { return }
         let session = ImportFlow(name: name, replaces: target?.id, restoringRemoved: restoringRemoved)
         flow = session
@@ -222,7 +256,8 @@ final class AppState {
             let worker = Task.detached(priority: .userInitiated) { [weak self] in
                 try Task.checkCancellation()
                 let candidate: SourceDraft
-                if let selected { candidate = try FolderAccess.prepare(selected) }
+                if let local { candidate = local }
+                else if let selected { candidate = try FolderAccess.prepare(selected) }
                 else if let saved { candidate = saved.draft }
                 else { throw FolderError.unavailable }
                 let indexedSource = sources.first { $0.identity == candidate.identity }
@@ -280,6 +315,12 @@ final class AppState {
                 flow?.draft = report
                 flow?.change = changes
                 scanner = nil
+                // A first USB delivery can populate an empty library. File
+                // picker imports, partial scans and all updates stay in review.
+                if firstTransfer, local != nil, snapshot.sources.isEmpty, changes.isFirstImport,
+                   changes.added > 0, report.totalSkipped == 0 {
+                    confirm()
+                }
             } catch {
                 guard let self, !Task.isCancelled, flow?.id == id else { return }
                 if let saved, (error as? FolderError) == .chooseAgain || (error as? FolderError) == .unavailable { unavailable.insert(saved.id) }
@@ -360,6 +401,11 @@ final class AppState {
             defer { mutatingLibrary = false }
             do {
                 let result = try await library.removeSourceChanges(source.id)
+                #if os(iOS)
+                if FolderAccess.isLocalMusic(source) {
+                    UserDefaults.standard.set(true, forKey: Self.localScanAttempted)
+                }
+                #endif
                 await apply(result)
                 await importedLyrics.removeDeletedTracks(removedSongIDs)
                 scheduleCacheCleanup()

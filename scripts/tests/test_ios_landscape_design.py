@@ -187,8 +187,24 @@ class IOSLandscapeDesignTests(unittest.TestCase):
     def test_phone_source_list_uses_browsing_card_fill(self):
         source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
         surfaces = source.split('private var phoneBody:', 1)[1].split('private var desktopBody:', 1)[0]
-        self.assertEqual(surfaces.count('.tuneCard(cornerRadius: 22)'), 1)
+        self.assertEqual(surfaces.count('.tuneCard(cornerRadius: 22)'), 2)
+        self.assertIn('if app.localMusicSource == nil', surfaces)
+        self.assertIn('localMusicEntry', surfaces)
         self.assertNotIn('.background(TuneTheme.raised', surfaces)
+
+    def test_phone_shared_music_folder_is_available_with_and_without_existing_sources(self):
+        import plistlib
+        info = plistlib.loads((ROOT / 'apps/iOS/Info.plist').read_bytes())
+        self.assertIs(info['UIFileSharingEnabled'], True)
+        self.assertIs(info['LSSupportsOpeningDocumentsInPlace'], True)
+        source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
+        self.assertIn('accessibilityIdentifier("scan-local-music")', source)
+        self.assertIn('accessibilityIdentifier("rescan-local-music")', source)
+        self.assertIn('showsReauthorize: !local', source)
+        state = (ROOT / 'apps/Shared/AppState.swift').read_text()
+        self.assertIn('snapshot.sources.isEmpty, changes.isFirstImport', state)
+        self.assertIn('changes.added > 0, report.totalSkipped == 0', state)
+        self.assertIn('!UserDefaults.standard.bool(forKey: Self.localScanAttempted)', state)
 
     def test_phone_details_share_browsing_artwork_but_player_does_not(self):
         source = (ROOT / 'apps/Shared/TinytuneApp.swift').read_text()

@@ -21,8 +21,14 @@ public struct SourceDraft: Sendable {
 /// A read-only capability. Keeps the system grant alive while an AVPlayerItem reads it.
 public final class FolderLease: Sendable {
     let directory: URL
-    fileprivate init(directory: URL) { self.directory = directory }
-    deinit { directory.stopAccessingSecurityScopedResource() }
+    private let securityScoped: Bool
+    fileprivate init(directory: URL, securityScoped: Bool = true) {
+        self.directory = directory
+        self.securityScoped = securityScoped
+    }
+    deinit {
+        if securityScoped { directory.stopAccessingSecurityScopedResource() }
+    }
 
     public func audioURL(for path: RelativeAudioPath) throws -> URL {
         try FolderAccess.readableFile(in: directory, at: path)
@@ -30,8 +36,25 @@ public final class FolderLease: Sendable {
 }
 
 public enum FolderAccess {
+    #if os(iOS)
+    // The container URL can change on update. Persist a versioned identifier
+    // for our own Documents directory, never a path supplied by another app.
+    private static let documentsToken = Data("org.tinytune.player:documents:v1".utf8)
+
+    public static func isLocalMusic(_ source: MusicSource) -> Bool {
+        source.bookmark == documentsToken
+    }
+
+    public static func localMusic(named name: String) -> SourceDraft {
+        SourceDraft(name: name, identity: digest(documentsToken), bookmark: documentsToken)
+    }
+    #endif
+
     public static func prepare(_ selection: URL) throws -> SourceDraft {
         #if os(iOS)
+        if selection.isFileURL, canonical(selection).pathComponents == canonical(.documentsDirectory).pathComponents {
+            return localMusic(named: selection.lastPathComponent)
+        }
         guard selection.startAccessingSecurityScopedResource() else { throw FolderError.chooseAgain }
         defer { selection.stopAccessingSecurityScopedResource() }
         let options: URL.BookmarkCreationOptions = .minimalBookmark
@@ -60,6 +83,14 @@ public enum FolderAccess {
         #if os(macOS)
         let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI, .withoutMounting]
         #else
+        if bookmark == documentsToken {
+            let root = URL.documentsDirectory
+            let values = try root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isAliasFileKey])
+            guard values.isDirectory == true, values.isSymbolicLink != true, values.isAliasFile != true else {
+                throw FolderError.unsafePath
+            }
+            return FolderLease(directory: root, securityScoped: false)
+        }
         let options: URL.BookmarkResolutionOptions = .withoutUI
         #endif
         var stale = false

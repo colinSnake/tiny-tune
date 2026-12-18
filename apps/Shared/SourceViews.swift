@@ -525,9 +525,20 @@ struct SourcesView: View {
     @ViewBuilder private var phoneBody: some View {
         if app.snapshot.sources.isEmpty {
             EmptyLibrary(app: app, showSources: {})
+                .safeAreaInset(edge: .top) {
+                    localMusicEntry
+                        .tuneCard(cornerRadius: 22)
+                        .frame(maxWidth: 720)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+                }
         } else {
             TuneScrollView {
                 LazyVStack(spacing: 0) {
+                    if app.localMusicSource == nil {
+                        localMusicEntry
+                        Divider().padding(.horizontal, 16)
+                    }
                     ForEach(app.snapshot.sources) { source in
                         sourceCard(source)
                         if source.id != app.snapshot.sources.last?.id {
@@ -543,6 +554,37 @@ struct SourcesView: View {
                 .frame(maxWidth: .infinity)
             }
         }
+    }
+
+    private var localMusicEntry: some View {
+        Button { app.scanLocalMusic() } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "iphone")
+                    .font(.title2)
+                    .foregroundStyle(TuneTheme.accent)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Local Music Folder").font(.headline).foregroundStyle(TuneTheme.primary)
+                    finderInstructions
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Scan").font(.subheadline.weight(.semibold))
+                    .foregroundStyle(TuneTheme.accent)
+                    .fixedSize()
+            }
+            .padding(16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!app.canImport)
+        .accessibilityIdentifier("scan-local-music")
+    }
+
+    private var finderInstructions: some View {
+        Text("In Finder, drag music and lyrics to iPhone › Files › Tinytune, then scan.")
+            .font(.caption)
+            .foregroundStyle(TuneTheme.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     #else
@@ -572,14 +614,16 @@ struct SourcesView: View {
 
     #if os(iOS)
     private func phoneSourceCard(_ source: MusicSource, unavailable: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        let local = FolderAccess.isLocalMusic(source)
+        return VStack(alignment: .leading, spacing: 5) {
             HStack(alignment: .top, spacing: 12) {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: source.name)
+                    (local ? Text("Local Music Folder") : Text(verbatim: source.name))
                         .font(.headline)
                         .foregroundStyle(TuneTheme.primary)
                         .lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                    sourceMetadata(source, showFolderLabel: true)
+                    sourceMetadata(source, showFolderLabel: !local)
+                    if local { finderInstructions }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 8)
@@ -598,12 +642,20 @@ struct SourcesView: View {
                 })) {
                     PhoneSourceActionsPopover(
                         canImport: app.canImport,
-                        showsRescan: !unavailable,
+                        showsRescan: !unavailable || local,
+                        showsReauthorize: !local,
                         showsRestore: !unavailable && app.snapshot.excludedCount(for: source.id) > 0,
                         close: { phoneActionsSource = nil },
                         onSelect: { performPhoneSourceAction($0, source: source) }
                     )
                 }
+            }
+            if local {
+                Button("Rescan Folder", systemImage: "arrow.clockwise") { app.scanLocalMusic() }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+                    .disabled(!app.canImport)
+                    .accessibilityIdentifier("rescan-local-music")
             }
         }
         .padding(.horizontal, 16)
@@ -654,8 +706,11 @@ struct SourcesView: View {
                     .disabled(!app.canImport)
             }
         }
-        Button("Choose Folder Again", systemImage: "folder") { app.choose(source) }
-            .disabled(!app.canImport)
+        #if os(iOS)
+        if !FolderAccess.isLocalMusic(source) { chooseAgain(source) }
+        #else
+        chooseAgain(source)
+        #endif
         Divider()
         #if os(iOS)
         Button("Remove Source", systemImage: "trash", role: .destructive) { app.remove(source) }
@@ -664,6 +719,11 @@ struct SourcesView: View {
         Button("Remove Source", systemImage: "trash", role: .destructive) { pendingRemoval = source.id }
             .disabled(!app.canImport)
         #endif
+    }
+
+    private func chooseAgain(_ source: MusicSource) -> some View {
+        Button("Choose Folder Again", systemImage: "folder") { app.choose(source) }
+            .disabled(!app.canImport)
     }
 
     #if os(iOS)
@@ -786,6 +846,7 @@ private struct PhoneSourceActionsPopover: View {
 
     let canImport: Bool
     let showsRescan: Bool
+    let showsReauthorize: Bool
     let showsRestore: Bool
     let close: () -> Void
     let onSelect: (Action) -> Void
@@ -796,7 +857,7 @@ private struct PhoneSourceActionsPopover: View {
         PhoneActionPopover {
             if showsRescan { GridRow { row(.rescan) } }
             if showsRestore { GridRow { row(.restore) } }
-            GridRow { row(.reauthorize) }
+            if showsReauthorize { GridRow { row(.reauthorize) } }
             PhonePopoverDivider()
             GridRow { row(.remove) }
         }

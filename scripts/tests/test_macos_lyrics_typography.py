@@ -20,11 +20,14 @@ class NowPlayingTypographyTests(unittest.TestCase):
         line = source.split('private func line(', 1)[1]
         self.assertIn('.font(.system(size: emphasized ? currentSize : inactiveSize,', line)
         self.assertIn('weight: emphasized ? .semibold : .regular)', line)
-        self.assertIn('.minimumScaleFactor(textSize.isAccessibilitySize ? 1 : 0.76)', line)
-        self.assertIn('.lineLimit(2)', line)
+        self.assertIn('.lineSpacing(3)', line)
+        self.assertIn('.lineLimit(nil)', line)
         self.assertNotIn('maxHeight: rowHeight', line)
-        self.assertIn('NSFont.systemFont(ofSize: measure.size, weight: .semibold)', source)
-        self.assertIn('static let visibleLineCount = 5', source)
+        breaker = (ROOT / 'packages/TinytuneKit/Sources/DesignSystem/LyricLineBreaker.swift').read_text()
+        self.assertIn('LyricMeasure(document: document, width: proxy.size.width, size: currentSize)', source)
+        for font in ['NSFont', 'UIFont']:
+            self.assertIn(f'{font}.systemFont(ofSize: size, weight: .semibold)', breaker)
+        self.assertIn('static let visibleLineCount = 7', source)
 
     def test_now_playing_heading_uses_platform_metrics(self):
         source = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()

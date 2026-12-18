@@ -21,24 +21,56 @@ final class NowPlayingPresentationTests: XCTestCase {
         #endif
     }
 
-    func testReservedRowsCountOnlySimultaneouslyVisibleLongAndBilingualCues() {
-        let lyrics = LyricsDocument.parse("""
-        [00:01]开头的长句
-        [00:02]短句
-        [00:03]短句
-        [00:04]短句
-        [00:05]短句
-        [00:06]末尾的长句
-        [00:07]
-        [00:08]The river
-        [00:08]河流
-        [00:09]再接一句长句
-        """)
-        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: lyrics) { $0.count > 2 }, 3)
-        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: lyrics) { _ in false }, 1)
-        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: lyrics) { _ in true }, 5)
-        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: .parse("[00:01]短句")) { _ in false }, 0)
-        XCTAssertEqual(NowPlayingLyricWindow.maxWrappedRows(in: .parse("纯文本")) { _ in true }, 0)
+    func testWindowUsesSevenFiveOrThreeCuesAccordingToPhysicalLines() {
+        let lyrics = LyricsDocument.parse((1...9).map { "[00:0\($0)]短句" }.joined(separator: "\n"))
+        let window = NowPlayingLyricWindow(document: lyrics, position: 5)
+        XCTAssertTrue(window.follows(3))
+        XCTAssertFalse(window.follows(0))
+        XCTAssertFalse(window.follows(5))
+        XCTAssertFalse(window.follows(nil))
+        XCTAssertEqual(window.indices(fitting: 7) { _ in 1 }, [1, 2, 3, 4, 5, 6, 7])
+        XCTAssertEqual(window.indices(fitting: 7) { $0 == 4 ? 2 : 1 }, [2, 3, 4, 5, 6])
+        XCTAssertEqual(window.indices(fitting: 7) { _ in 2 }, [3, 4, 5])
+        XCTAssertEqual(window.indices(fitting: 5) { _ in 1 }, [2, 3, 4, 5, 6])
+        XCTAssertEqual(window.indices(fitting: 5) { $0 == 4 ? 2 : 1 }, [3, 4, 5])
+        for time in 1...9 {
+            let at = NowPlayingLyricWindow(document: lyrics, position: Double(time))
+            for budget in [3, 5, 7] {
+                XCTAssertTrue(at.indices(fitting: budget) { _ in 2 }.contains(time - 1))
+            }
+        }
+    }
+
+    func testBreaksAtPhrasesWithoutChangingOriginalTextOrTimeline() {
+        let source = "山谷吹来风　　点亮那盏灯　远方的船已驶入了港湾"
+        let lyrics = LyricsDocument.parse("[00:01.25]\(source)\n[00:01.25]Harbour\n[00:12]归来")
+        for (width, size) in [(428.0, 23.0), (366.0, 21.0), (300.0, 23.0)] {
+            let breaker = LyricLineBreaker(width: width, size: size)
+            XCTAssertEqual(breaker.format(source), "山谷吹来风 点亮那盏灯\n远方的船已驶入了港湾")
+            XCTAssertEqual(breaker.format("山谷吹来晚风点亮了灯，远方的船已驶入了港湾"),
+                           "山谷吹来晚风点亮了灯，\n远方的船已驶入了港湾")
+            XCTAssertEqual(breaker.format("一盏灯"), "一盏灯")
+        }
+        XCTAssertEqual(lyrics.cues.map(\.milliseconds), [1250, 12000])
+        XCTAssertEqual(lyrics.cues[0].lines, [source, "Harbour"])
+        XCTAssertEqual(lyrics.index(at: 11.99), 0)
+    }
+
+    func testBreaksBalanceUnspacedChineseAndPreserveLongTextAndEmoji() {
+        let breaker = LyricLineBreaker(width: 428, size: 23)
+        let short = "我们在夏日的黄昏沿着长长的河岸走回家"
+        XCTAssertEqual(breaker.format(short), short)
+        let text = "我们在夏日的黄昏沿着长长的河岸慢慢走回家"
+        let lines = breaker.format(text).split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines.allSatisfy { $0.count >= 6 })
+        XCTAssertEqual(lines.joined(), text)
+        let english = "The quiet river winds through the valley under a silver moon"
+        XCTAssertEqual(breaker.format(english).replacingOccurrences(of: "\n", with: " "), english)
+        let long = String(repeating: "轻轻地摇晃🎶👨‍👩‍👧‍👧", count: 10)
+        let wrapped = breaker.format(long).split(separator: "\n")
+        XCTAssertGreaterThan(wrapped.count, 2)
+        XCTAssertEqual(wrapped.joined(), long)
     }
 
     func testCompactLyricsKeepFirstMiddleAndLastSungCuesAndSkipInstrumentalGaps() {
@@ -53,7 +85,7 @@ final class NowPlayingPresentationTests: XCTestCase {
         [00:08]
         """)
         func compact(at time: Double) -> [Int] {
-            NowPlayingLyricWindow(document: document, position: time).compactVisible
+            NowPlayingLyricWindow(document: document, position: time).indices(fitting: 3) { _ in 1 }
         }
         XCTAssertEqual(compact(at: 0), [0, 1, 3])
         XCTAssertEqual(compact(at: 1), [0, 1, 3])
@@ -62,12 +94,12 @@ final class NowPlayingPresentationTests: XCTestCase {
         XCTAssertEqual(compact(at: 7), [4, 5, 6])
         XCTAssertEqual(compact(at: 8), [4, 5, 6])
         let single = NowPlayingLyricWindow(document: .parse("[00:01]一句"), position: 1)
-        XCTAssertEqual(single.compactVisible, [0])
+        XCTAssertEqual(single.indices(fitting: 3) { _ in 1 }, [0])
     }
 
     #if os(macOS)
     @MainActor
-    func testMacLyricStripExpandsForLongAndBilingualCuesAtBothWidths() async throws {
+    func testMacLyricStripReservesSevenRowsAndKeepsBilingualCuesTogether() async throws {
         let short = LyricsDocument.parse((1...5).map { "[00:0\($0)]短句" }.joined(separator: "\n"))
         let long = LyricsDocument.parse((1...5).map { "[00:0\($0)]" + String(repeating: "一段长歌词", count: 5) }
             .joined(separator: "\n"))
@@ -80,14 +112,14 @@ final class NowPlayingPresentationTests: XCTestCase {
                 return image.height
             }
             let baseline = try height(short, at: 3)
-            XCTAssertEqual(baseline, 200)
+            XCTAssertEqual(baseline, 280)
             let wrapped = try height(long, at: 3)
-            XCTAssertGreaterThan(wrapped, baseline)
+            XCTAssertGreaterThanOrEqual(wrapped, baseline)
             XCTAssertEqual(try height(long, at: 1), wrapped)
             XCTAssertEqual(try height(long, at: 5), wrapped)
             let bilingualStrip = LyricsDocument.parse((1...5).map { "[00:0\($0)]A short line\n[00:0\($0)]中文" }
                 .joined(separator: "\n"))
-            XCTAssertGreaterThan(try height(bilingualStrip, at: 3), baseline)
+            XCTAssertEqual(try height(bilingualStrip, at: 3), baseline)
         }
     }
     #endif
@@ -95,13 +127,15 @@ final class NowPlayingPresentationTests: XCTestCase {
     func testLyricEdgesSoftenSymmetricallyWithoutBlurringTheFocus() {
         let lyrics = LyricsDocument.parse((1...8).map { "[00:0\($0)]Line \($0)" }.joined(separator: "\n"))
         let middle = NowPlayingLyricWindow(document: lyrics, position: 4)
-        XCTAssertEqual(middle.visible.map(middle.softness), [1, 0.18, 0, 0.18, 1])
+        XCTAssertEqual(middle.visible.map { middle.softness(at: $0, in: middle.visible) }, [1, 0.48, 0.12, 0, 0.12, 0.48, 1])
+        let compact = middle.indices(fitting: 3) { _ in 1 }
+        XCTAssertEqual(compact.map { middle.softness(at: $0, in: compact) }, [0.45, 0, 0.45])
         for position in 0...8 {
             let window = NowPlayingLyricWindow(document: lyrics, position: Double(position))
-            XCTAssertEqual(window.softness(at: window.current ?? window.upcoming!), 0)
+            XCTAssertEqual(window.softness(at: window.current ?? window.upcoming!, in: window.visible), 0)
         }
         let short = NowPlayingLyricWindow(document: .parse("[00:01]A\n[00:02]B"), position: 1)
-        XCTAssertEqual(short.visible.map(short.softness), [0, 0])
+        XCTAssertEqual(short.visible.map { short.softness(at: $0, in: short.visible) }, [0, 0])
     }
 
     func testCoverRotatesClockwiseAndKeepsItsAngleAcrossPause() {
@@ -163,7 +197,7 @@ final class NowPlayingPresentationTests: XCTestCase {
         }
     }
 
-    func testLyricWindowShowsFiveLinesAroundCurrentCueAndFillsAtSongEdges() {
+    func testLyricWindowShowsSevenLinesAroundCurrentCueAndFillsAtSongEdges() {
         let document = LyricsDocument.parse("""
         [00:02.00]第一句
         [00:04.00]第二句
@@ -172,20 +206,22 @@ final class NowPlayingPresentationTests: XCTestCase {
         [00:10.00]第五句
         [00:12.00]第六句
         [00:14.00]第七句
+        [00:16.00]第八句
+        [00:18.00]第九句
         """)
-        XCTAssertEqual(NowPlayingLyricWindow.visibleLineCount, 5)
+        XCTAssertEqual(NowPlayingLyricWindow.visibleLineCount, 7)
         let opening = NowPlayingLyricWindow(document: document, position: 0)
         XCTAssertNil(opening.current)
-        XCTAssertEqual(opening.visible, [0, 1, 2, 3, 4])
+        XCTAssertEqual(opening.visible, [0, 1, 2, 3, 4, 5, 6])
         let first = NowPlayingLyricWindow(document: document, position: 2)
         XCTAssertEqual(first.current, 0)
-        XCTAssertEqual(first.visible, [0, 1, 2, 3, 4])
-        let middle = NowPlayingLyricWindow(document: document, position: 8)
-        XCTAssertEqual(middle.current, 3)
-        XCTAssertEqual(middle.visible, [1, 2, 3, 4, 5])
+        XCTAssertEqual(first.visible, [0, 1, 2, 3, 4, 5, 6])
+        let middle = NowPlayingLyricWindow(document: document, position: 10)
+        XCTAssertEqual(middle.current, 4)
+        XCTAssertEqual(middle.visible, [1, 2, 3, 4, 5, 6, 7])
         let last = NowPlayingLyricWindow(document: document, position: 20)
-        XCTAssertEqual(last.current, 6)
-        XCTAssertEqual(last.visible, [2, 3, 4, 5, 6])
+        XCTAssertEqual(last.current, 8)
+        XCTAssertEqual(last.visible, [2, 3, 4, 5, 6, 7, 8])
         XCTAssertEqual(NowPlayingLyricWindow(document: document, position: 2).visible, first.visible)
     }
 
@@ -215,7 +251,7 @@ final class NowPlayingPresentationTests: XCTestCase {
         [00:16]
         """), position: 18)
         XCTAssertNil(longOutro.current)
-        XCTAssertEqual(longOutro.visible, [2, 3, 4, 5, 6])
+        XCTAssertEqual(longOutro.visible, [0, 1, 2, 3, 4, 5, 6])
     }
 
     func testLyricContextHandlesPlainTextAndShortSongsWithoutSyntheticRows() {

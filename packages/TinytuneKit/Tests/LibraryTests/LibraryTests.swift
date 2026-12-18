@@ -6,6 +6,30 @@ import XCTest
 
 @MainActor
 final class LibraryTests: XCTestCase {
+    func testSharedAudioTreeKeepsLyricsAlongsideTracksAndPreservesIDsOnRescan() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = root.appending(path: "audio/山谷乐队")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "Numbered", withExtension: "m4a", subdirectory: "Fixtures"))
+        try FileManager.default.copyItem(at: fixture, to: folder.appending(path: "晚风.m4a"))
+        try Data("[00:01]一阵风".utf8).write(to: folder.appending(path: "晚风.lrc"))
+        let source = SourceDraft(name: "Local", identity: "documents", bookmark: Data())
+        let first = try await AudioScanner.scanDirectory(root, source: source) { _ in }
+        XCTAssertEqual(first.audio.map(\.path.rawValue), ["audio/山谷乐队/晚风.m4a"])
+        XCTAssertEqual(first.totalSkipped, 0)
+        let store = try await LibraryStore.open(inMemory: true)
+        let snapshot = try await store.confirm(first)
+        try FileManager.default.copyItem(at: fixture, to: folder.appending(path: "星河.m4a"))
+        try Data().write(to: folder.appending(path: "notes.txt"))
+        let second = try await AudioScanner.scanDirectory(root, source: source) { _ in }
+        XCTAssertEqual(second.totalSkipped, 1)
+        let updated = try await store.confirm(second)
+        XCTAssertEqual(updated.sources.map(\.id), snapshot.sources.map(\.id))
+        XCTAssertEqual(updated.tracks.count, 2)
+        XCTAssertTrue(updated.tracks.contains { $0.id == snapshot.tracks.first?.id })
+    }
+
     func testRemovedTrackStaysExcludedAfterReopenAndRescanButCanReturnWithNewSource() async throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)

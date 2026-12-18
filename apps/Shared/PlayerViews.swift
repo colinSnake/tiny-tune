@@ -506,9 +506,6 @@ struct NowPlayingView: View {
                         StackedPlayerLayout(availableHeight: viewport.size.height - 32, maximumWidth: recordMaxWidth) {
                             record(width: recordMaxWidth)
                             detail.frame(maxWidth: detailWidth)
-                                #if os(macOS)
-                                .frame(maxHeight: max(0, viewport.size.height - 32))
-                                #endif
                         }
                     }
                 }
@@ -552,6 +549,7 @@ struct NowPlayingView: View {
     private var detail: some View {
         VStack(spacing: 12) {
             songHeading.frame(maxWidth: .infinity)
+                .fixedSize(horizontal: false, vertical: true)
             if player.current != nil {
                 LyricsPanel(app: app, inline: true, previewPosition: scrubPosition)
                     .padding(.top, 6)
@@ -672,7 +670,9 @@ private struct StackedPlayerLayout: Layout {
     private let spacing: CGFloat = 12
 
     private func sizes(width: CGFloat, subviews: Subviews) -> (record: CGSize, detail: CGSize) {
-        let detail = subviews[1].sizeThatFits(.init(width: width, height: nil))
+        // Give the lyric strip a real height proposal before growing the record.
+        let minimum = subviews[0].sizeThatFits(.init(width: min(width, NowPlayingRecord.minimumStackedWidth), height: nil))
+        let detail = subviews[1].sizeThatFits(.init(width: width, height: max(0, availableHeight - spacing - minimum.height)))
         let recordWidth = NowPlayingRecord.stackedWidth(availableHeight: availableHeight - spacing,
                                                        detailHeight: detail.height, maximum: min(width, maximumWidth))
         let record = subviews[0].sizeThatFits(.init(width: recordWidth, height: nil))
@@ -1164,7 +1164,7 @@ private struct TrackLyricsPanel: View {
                 if document.cues.isEmpty {
                     Text(document.plainText)
                         .font(.system(size: plainLyricSize)).lineSpacing(10)
-                        .foregroundStyle(TuneTheme.secondary).lineLimit(5)
+                        .foregroundStyle(TuneTheme.secondary).lineLimit(7)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                 } else {

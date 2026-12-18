@@ -190,6 +190,8 @@ public enum AudioScanner {
                     } else if properties.isDirectory == true {
                         pending.append((entry, parts + [name]))
                     } else if properties.isRegularFile == true {
+                        // Sidecars are read alongside the track, not rejected audio.
+                        if entry.pathExtension.lowercased() == "lrc" { continue }
                         status.checked += 1
                         if extensions.contains(entry.pathExtension.lowercased()), let path = RelativeAudioPath((parts + [name]).joined(separator: "/")) {
                             do {
