@@ -913,6 +913,43 @@ final class PlaybackResumeTests: XCTestCase {
     }
 
     @MainActor
+    func testPreviousTrackCommandSkipsRestartRuleAndFollowsActualHistory() async throws {
+        let store = try tempStore()
+        let songs = try [track("First"), track("Skipped"), track("Current")]
+        var queue = PlaybackQueue(ids: songs.map(\.id))
+        XCTAssertTrue(queue.jump(to: songs[2].id))
+        try store.save(.init(queue: queue, position: 6, repeatMode: .one))
+        let audio = try fixture(store, "previous-track")
+        let player = Player(snapshotStore: store)
+        player.volume = 0
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        defer { player.pause() }
+        player.restoreCheckpoint(tracks: songs)
+        player.resume()
+        try await wait { player.phase == .playing && player.seekingAvailable }
+
+        player.previous()
+        try await wait { ((try? store.load()?.position) ?? 99) < 1 }
+        XCTAssertEqual(player.current?.id, songs[2].id)
+        player.seek(6)
+        try await wait { ((try? store.load()?.position) ?? 0) >= 5.9 }
+        player.selectPreviousTrack()
+        try await wait { player.phase == .playing && player.current?.id == songs[0].id }
+        XCTAssertEqual(player.upcoming.map(\.id), [songs[2].id])
+
+        player.pause()
+        player.seek(5)
+        try await wait { (try? store.load()?.position) == 5 }
+        player.selectPreviousTrack()
+        XCTAssertEqual(player.position, 5, "An empty history must not rewind the current song")
+        player.next()
+        try await wait { player.phase == .paused && player.current?.id == songs[2].id }
+        player.seek(6)
+        player.selectPreviousTrack()
+        try await wait { player.phase == .paused && player.current?.id == songs[0].id }
+    }
+
+    @MainActor
     func testPreviousResetsRestoredPositionWithoutOpeningAudio() async throws {
         let store = try tempStore()
         let songs = try [track("History"), track("Current")]

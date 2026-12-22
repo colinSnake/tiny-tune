@@ -175,7 +175,14 @@ public final class Player {
                 Task { @MainActor in self?.next() }; return .success
             }),
             (center.previousTrackCommand, center.previousTrackCommand.addTarget { [weak self] _ in
-                Task { @MainActor in self?.previous() }; return .success
+                Task { @MainActor in
+                    #if os(iOS)
+                    self?.selectPreviousTrack()
+                    #else
+                    self?.previous()
+                    #endif
+                }
+                return .success
             }),
             (center.changePlaybackPositionCommand, center.changePlaybackPositionCommand.addTarget { [weak self] event in
                 guard let move = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
@@ -305,6 +312,11 @@ public final class Player {
             }
             return
         }
+        selectPreviousTrack()
+    }
+
+    // The iOS system command requests a track change even late in a song.
+    func selectPreviousTrack() {
         navigate(.previous, sound: wantsSound)
     }
 
@@ -681,7 +693,11 @@ public final class Player {
         center.playCommand.isEnabled = hasContext
         center.togglePlayPauseCommand.isEnabled = hasContext
         center.pauseCommand.isEnabled = phase == .playing || phase == .loading
+        #if os(iOS)
+        center.previousTrackCommand.isEnabled = queue.hasPrevious
+        #else
         center.previousTrackCommand.isEnabled = current != nil
+        #endif
         center.nextTrackCommand.isEnabled = canGoNext
         center.changePlaybackPositionCommand.isEnabled = seekingAvailable
         let now = MPNowPlayingInfoCenter.default()
