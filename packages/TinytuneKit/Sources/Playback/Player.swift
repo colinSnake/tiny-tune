@@ -60,6 +60,9 @@ public final class Player {
     @ObservationIgnored private var resolver: Resolver?
     @ObservationIgnored private let artworkURL: ArtworkURLResolver
     @ObservationIgnored private let systemArtwork: SystemPlaybackArtwork
+    @ObservationIgnored private let usesBluetoothAudio: @MainActor () -> Bool
+    @ObservationIgnored private var bluetoothLyrics: BluetoothLyrics?
+    @ObservationIgnored private var publishedLyric: String?
     @ObservationIgnored private var opened: PlayableResource?
     @ObservationIgnored private var status: NSKeyValueObservation?
     @ObservationIgnored private var end: NSObjectProtocol?
@@ -90,9 +93,11 @@ public final class Player {
     }
 
     init(snapshotStore: PlaybackSnapshotStore, artworkURL: @escaping ArtworkURLResolver = { _ in nil },
+         usesBluetoothAudio: @escaping @MainActor () -> Bool = { BluetoothLyrics.usesBluetoothAudio },
          fallbackArtwork: @escaping @MainActor () -> CGImage? = { nil }) {
         self.snapshotStore = snapshotStore
         self.artworkURL = artworkURL
+        self.usesBluetoothAudio = usesBluetoothAudio
         systemArtwork = SystemPlaybackArtwork(fallback: fallbackArtwork)
     }
 
@@ -138,6 +143,12 @@ public final class Player {
     }
 
     public func configure(resolver: @escaping Resolver) { self.resolver = resolver }
+
+    public func configureBluetoothLyrics(enabled: Bool, resolve: @escaping @MainActor (Track) async -> LyricsDocument?) {
+        guard enabled || bluetoothLyrics != nil else { return }
+        bluetoothLyrics = enabled ? BluetoothLyrics(resolve: resolve) : nil
+        publishSystemState()
+    }
 
     /// Session only. A timed stop can span multiple songs. A track stop belongs to this song.
     public func setSleepTimer(_ timer: SleepTimer?) {
@@ -199,7 +210,13 @@ public final class Player {
             },
             notifications.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-                if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { Task { @MainActor in self?.pause() } }
+                Task { @MainActor in
+                    if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
+                        self?.pause()
+                    } else {
+                        self?.refreshBluetoothOutput()
+                    }
+                }
             },
         ]
         #endif
@@ -668,6 +685,7 @@ public final class Player {
 
     private func tick() {
         samplePosition()
+        if bluetoothLyrics?.line(at: position) != publishedLyric { publishNowPlayingInfo() }
         if phase == .playing, lastCheckpoint.map({ $0.duration(to: .now) >= .seconds(5) }) ?? true {
             persistCheckpoint()
         }
@@ -700,6 +718,19 @@ public final class Player {
         #endif
         center.nextTrackCommand.isEnabled = canGoNext
         center.changePlaybackPositionCommand.isEnabled = seekingAvailable
+        publishNowPlayingInfo()
+    }
+
+    func refreshBluetoothOutput() {
+        guard clock != nil, bluetoothLyrics != nil else { return }
+        publishNowPlayingInfo()
+    }
+
+    private func publishNowPlayingInfo() {
+        bluetoothLyrics?.update(track: phase == .playing && usesBluetoothAudio() ? current : nil) { [weak self] in
+            self?.publishNowPlayingInfo()
+        }
+        publishedLyric = bluetoothLyrics?.line(at: position)
         let now = MPNowPlayingInfoCenter.default()
         guard let current, phase != .failed else {
             systemArtwork.update(url: nil) {}
@@ -709,13 +740,13 @@ public final class Player {
             #endif
             return
         }
-        var info: [String: Any] = [MPMediaItemPropertyTitle: current.metadata.title,
+        var info: [String: Any] = [MPMediaItemPropertyTitle: publishedLyric ?? current.metadata.title,
                                    MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
                                    MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
                                    MPMediaItemPropertyPlaybackDuration: duration]
         info[MPMediaItemPropertyArtist] = current.metadata.artist
         info[MPMediaItemPropertyAlbumTitle] = current.metadata.album
-        systemArtwork.update(url: artworkURL(current)) { [weak self] in self?.publishSystemState() }
+        systemArtwork.update(url: artworkURL(current)) { [weak self] in self?.publishNowPlayingInfo() }
         info[MPMediaItemPropertyArtwork] = systemArtwork.value
         now.nowPlayingInfo = info
         #if os(macOS)

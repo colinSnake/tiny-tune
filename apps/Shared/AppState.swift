@@ -101,6 +101,24 @@ final class AppState {
     @ObservationIgnored private var library: LibraryStore?
     let importedLyrics: ImportedLyricsStore
 
+    #if os(iOS)
+    private static let bluetoothLyricsKey = "playback.bluetoothLyrics"
+    var bluetoothLyricsEnabled = UserDefaults.standard.bool(forKey: AppState.bluetoothLyricsKey) {
+        didSet {
+            UserDefaults.standard.set(bluetoothLyricsEnabled, forKey: Self.bluetoothLyricsKey)
+            configureBluetoothLyrics()
+        }
+    }
+    #endif
+
+    private func configureBluetoothLyrics() {
+        #if os(iOS)
+        player.configureBluetoothLyrics(enabled: bluetoothLyricsEnabled) { [weak self] track in
+            try? await self?.lyrics(for: track)?.document
+        }
+        #endif
+    }
+
     init(importedLyrics: ImportedLyricsStore = .init()) {
         self.importedLyrics = importedLyrics
         player.onPlaybackStarted = { [weak self] id in
@@ -525,6 +543,7 @@ final class AppState {
         }
         if let updatedTracks { player.refreshCatalogMetadata(updatedTracks) }
         else { player.restoreCheckpoint(tracks: snapshot.tracks) }
+        configureBluetoothLyrics()
         verifySources()
     }
 
@@ -568,6 +587,7 @@ final class AppState {
         defer { mutatingLibrary = false; scheduleCacheCleanup() }
         await cleanup?.value
         try await importedLyrics.save(candidate, for: track.id)
+        configureBluetoothLyrics()
     }
 
     func removeImportedLyrics(for track: Track) async throws {
@@ -575,6 +595,7 @@ final class AppState {
         mutatingLibrary = true
         defer { mutatingLibrary = false }
         try await importedLyrics.remove(for: track.id)
+        configureBluetoothLyrics()
     }
 
     private static func message(for error: any Error) -> String {

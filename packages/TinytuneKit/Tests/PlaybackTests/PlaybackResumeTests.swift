@@ -950,6 +950,91 @@ final class PlaybackResumeTests: XCTestCase {
     }
 
     @MainActor
+    func testBluetoothLyricsFollowPlaybackAndRestoreTheSystemTitle() async throws {
+        let store = try tempStore()
+        let audio = try fixture(store, "bluetooth-lyrics")
+        let songs = try [track("Original"), track("Plain text")]
+        @MainActor final class Route { var bluetooth = true }
+        let route = Route()
+        let player = Player(snapshotStore: store, usesBluetoothAudio: { route.bluetooth })
+        player.volume = 0
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        player.connectSystemControls()
+        defer { player.removeTracks(Set(songs.map(\.id))) }
+        func title() -> String? {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String
+        }
+        let lyrics = LyricsDocument.parse("[00:00]First line\n[00:00]Translation\n[00:01]Next line\n[00:03]\n[00:06]Second line")
+        var requests: [UUID] = []
+        func configure(_ enabled: Bool) {
+            player.configureBluetoothLyrics(enabled: enabled) { track in
+                requests.append(track.id)
+                return track.id == songs[0].id ? lyrics : .parse("No timestamps")
+            }
+        }
+
+        player.playAll(songs)
+        try await wait { player.phase == .playing && player.seekingAvailable }
+        XCTAssertEqual(title(), "Original")
+        route.bluetooth = false
+        configure(true)
+        XCTAssertEqual(title(), "Original")
+        XCTAssertTrue(requests.isEmpty)
+        route.bluetooth = true
+        player.refreshBluetoothOutput()
+        try await wait { title() == "First line" }
+        try await wait { title() == "Next line" }
+        player.seek(4)
+        try await wait { title() == "Original" }
+        player.seek(7)
+        try await wait { title() == "Second line" }
+        XCTAssertEqual(requests, [songs[0].id])
+        XCTAssertEqual(player.current?.metadata.title, "Original")
+        player.pause()
+        XCTAssertEqual(title(), "Original")
+        player.resume()
+        try await wait { title() == "Second line" }
+        route.bluetooth = false
+        player.refreshBluetoothOutput()
+        XCTAssertEqual(title(), "Original")
+        route.bluetooth = true
+        player.refreshBluetoothOutput()
+        try await wait { title() == "Second line" }
+        configure(false)
+        XCTAssertEqual(title(), "Original")
+        configure(true)
+        try await wait { title() == "Second line" }
+        player.next()
+        try await wait { player.phase == .playing && requests.last == songs[1].id }
+        XCTAssertEqual(title(), "Plain text")
+    }
+
+    @MainActor
+    func testBluetoothLyricsIgnoreLateResultsAfterSkippingTracks() async throws {
+        let first = try track("First")
+        let second = try track("Second")
+        var pending: CheckedContinuation<LyricsDocument?, Never>?
+        var finished = false
+        let lyrics = BluetoothLyrics { track in
+            if track.id == first.id {
+                let result = await withCheckedContinuation { pending = $0 }
+                finished = true
+                return result
+            }
+            return .parse("[00:00]New line")
+        }
+        var updates = 0
+        lyrics.update(track: first) { updates += 1 }
+        try await wait { pending != nil }
+        lyrics.update(track: second) { updates += 1 }
+        try await wait { lyrics.line(at: 0) == "New line" }
+        pending?.resume(returning: .parse("[00:00]Old line"))
+        try await wait { finished }
+        XCTAssertEqual(updates, 1)
+        XCTAssertEqual(lyrics.line(at: 0), "New line")
+    }
+
+    @MainActor
     func testPreviousResetsRestoredPositionWithoutOpeningAudio() async throws {
         let store = try tempStore()
         let songs = try [track("History"), track("Current")]

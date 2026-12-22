@@ -551,6 +551,16 @@
         }
       }
     },
+    "Bluetooth Lyrics" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙歌词"
+          }
+        }
+      }
+    },
     "Browse by" : {
       "localizations" : {
         "zh-Hans" : {
@@ -941,6 +951,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "完成"
+          }
+        }
+      }
+    },
+    "During Bluetooth playback, the current lyric replaces the song title on the car display and Lock Screen. Some car displays may not refresh." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "蓝牙播放时，车机和锁屏的歌名栏会显示当前歌词。部分车机可能无法逐句刷新。"
           }
         }
       }

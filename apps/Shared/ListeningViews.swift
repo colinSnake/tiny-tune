@@ -185,6 +185,7 @@ struct PersonalLibrary: View {
                 Divider().padding(.leading, 62)
                 link(.recent, name: "Recently Played", symbol: "clock.arrow.circlepath", count: app.listening.recent.count)
             }.tuneCard()
+            bluetoothLyricsToggle
             #endif
             HStack {
                 Text("My Playlists").font(.headline).accessibilityAddTraits(.isHeader)
@@ -253,6 +254,21 @@ struct PersonalLibrary: View {
     }
 
     #if os(iOS)
+    private var bluetoothLyricsToggle: some View {
+        @Bindable var app = app
+        return VStack(alignment: .leading, spacing: 4) {
+            Toggle("Bluetooth Lyrics", isOn: $app.bluetoothLyricsEnabled)
+                .font(.body.weight(.medium))
+                .accessibilityIdentifier("bluetooth-lyrics")
+            Text("During Bluetooth playback, the current lyric replaces the song title on the car display and Lock Screen. Some car displays may not refresh.")
+                .font(.footnote)
+                .foregroundStyle(TuneTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .tuneCard()
+    }
+
     private func link(_ list: PersonalList, name: LocalizedStringKey, symbol: String, count: Int) -> some View {
         NavigationLink(value: Page.personal(list)) {
             HStack(spacing: 12) {
