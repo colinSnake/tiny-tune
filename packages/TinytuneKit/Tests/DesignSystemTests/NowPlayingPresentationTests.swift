@@ -124,15 +124,32 @@ final class NowPlayingPresentationTests: XCTestCase {
     }
     #endif
 
-    func testLyricEdgesSoftenSymmetricallyWithoutBlurringTheFocus() {
+    func testLyricEdgesSoftenAwayFromTheFocusAndKeepAdjacentLyricsClear() {
         let lyrics = LyricsDocument.parse((1...8).map { "[00:0\($0)]Line \($0)" }.joined(separator: "\n"))
+        let first = NowPlayingLyricWindow(document: lyrics, position: 1)
+        XCTAssertEqual(first.visible.map { first.softness(at: $0, in: first.visible) }, [0, 0, 0, 0, 0.12, 0.48, 1])
         let middle = NowPlayingLyricWindow(document: lyrics, position: 4)
-        XCTAssertEqual(middle.visible.map { middle.softness(at: $0, in: middle.visible) }, [1, 0.48, 0.12, 0, 0.12, 0.48, 1])
-        let compact = middle.indices(fitting: 3) { _ in 1 }
-        XCTAssertEqual(compact.map { middle.softness(at: $0, in: compact) }, [0.45, 0, 0.45])
+        XCTAssertEqual(middle.visible.map { middle.softness(at: $0, in: middle.visible) }, [1, 0.48, 0, 0, 0, 0.48, 1])
+        let last = NowPlayingLyricWindow(document: lyrics, position: 8)
+        XCTAssertEqual(last.visible.map { last.softness(at: $0, in: last.visible) }, [1, 0.48, 0.12, 0, 0, 0, 0])
         for position in 0...8 {
             let window = NowPlayingLyricWindow(document: lyrics, position: Double(position))
-            XCTAssertEqual(window.softness(at: window.current ?? window.upcoming!, in: window.visible), 0)
+            let focus = window.current ?? window.upcoming!
+            for budget in [3, 5, 7] {
+                let indices = window.indices(fitting: budget) { _ in 1 }
+                let focusRow = indices.firstIndex(of: focus)!
+                let amounts = indices.map { window.softness(at: $0, in: indices) }
+                XCTAssertEqual(amounts[focusRow], 0)
+                if focusRow > 0 { XCTAssertEqual(amounts[focusRow - 1], 0) }
+                if focusRow + 1 < indices.count { XCTAssertEqual(amounts[focusRow + 1], 0) }
+                for row in 1..<indices.count {
+                    if row <= focusRow {
+                        XCTAssertGreaterThanOrEqual(amounts[row - 1], amounts[row])
+                    } else {
+                        XCTAssertLessThanOrEqual(amounts[row - 1], amounts[row])
+                    }
+                }
+            }
         }
         let short = NowPlayingLyricWindow(document: .parse("[00:01]A\n[00:02]B"), position: 1)
         XCTAssertEqual(short.visible.map { short.softness(at: $0, in: short.visible) }, [0, 0])

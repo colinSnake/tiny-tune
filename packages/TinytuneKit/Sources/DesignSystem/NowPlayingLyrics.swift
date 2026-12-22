@@ -38,15 +38,13 @@ struct NowPlayingLyricWindow: Equatable {
         return []
     }
 
-    /// Fade the edges of the actual window, never the active or upcoming cue.
+    /// Keep the focus and its adjacent lyrics clear, fading toward the far edge on each side.
     func softness(at index: Int, in indices: [Int]) -> Double {
         guard indices.count >= 3, let row = indices.firstIndex(of: index),
-              let focus, focus != index else { return 0 }
-        let edge = min(row, indices.count - 1 - row)
-        if edge == 0 {
-            let adjacent = abs(row - (indices.firstIndex(of: focus) ?? row)) == 1
-            return adjacent ? 0.45 : 1
-        }
+              let focus, let focusRow = indices.firstIndex(of: focus),
+              abs(row - focusRow) > 1 else { return 0 }
+        let edge = row < focusRow ? row : indices.count - 1 - row
+        if edge == 0 { return 1 }
         if indices.count >= 7 { return edge == 1 ? 0.48 : (edge == 2 ? 0.12 : 0) }
         return edge == 1 ? 0.18 : 0
     }
