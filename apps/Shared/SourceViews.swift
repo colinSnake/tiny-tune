@@ -563,11 +563,8 @@ struct SourcesView: View {
                     .font(.title2)
                     .foregroundStyle(TuneTheme.accent)
                     .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("Local Music Folder").font(.headline).foregroundStyle(TuneTheme.primary)
-                    finderInstructions
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text("Local Music Folder").font(.headline).foregroundStyle(TuneTheme.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 Text("Scan").font(.subheadline.weight(.semibold))
                     .foregroundStyle(TuneTheme.accent)
                     .fixedSize()
@@ -578,13 +575,6 @@ struct SourcesView: View {
         .buttonStyle(.plain)
         .disabled(!app.canImport)
         .accessibilityIdentifier("scan-local-music")
-    }
-
-    private var finderInstructions: some View {
-        Text("In Finder, drag music and lyrics to iPhone › Files › Tinytune, then scan.")
-            .font(.caption)
-            .foregroundStyle(TuneTheme.secondary)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     #else
@@ -623,7 +613,6 @@ struct SourcesView: View {
                         .foregroundStyle(TuneTheme.primary)
                         .lineLimit(textSize.isAccessibilitySize ? nil : 2)
                     sourceMetadata(source, showFolderLabel: !local)
-                    if local { finderInstructions }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 8)

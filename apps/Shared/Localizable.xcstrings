@@ -1146,16 +1146,6 @@
         }
       }
     },
-    "In Finder, drag music and lyrics to iPhone › Files › Tinytune, then scan." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Mac 访达中选择 iPhone，将音乐和歌词拖到「文件 → 听页」，传完后扫描。"
-          }
-        }
-      }
-    },
     "Local folder" : {
       "localizations" : {
         "zh-Hans" : {
