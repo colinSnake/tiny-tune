@@ -28,6 +28,7 @@ export type SongDetail = SongSummary & {
   rightsUrl?: string; lyricSourceUrl?: string; credits?: string; bilibiliVideoId?: string; bilibiliPage?: number; bilibiliCid?: number; downloadNote?: string;
   lyrics: { kind: 'timed' | 'plain'; text: string; duration?: number } | null;
 };
+export type SongCoverCandidate = { releaseId: string; title: string; artist: string; date?: string; imageUrl: string; sourceUrl: string };
 export type SongCatalogStatus = { configured: boolean; bundlesEnabled: boolean; featured?: boolean; sources?: SongProvider[] };
 
 export const normalizeSearch = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');

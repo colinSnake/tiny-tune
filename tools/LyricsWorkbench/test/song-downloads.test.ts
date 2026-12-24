@@ -37,6 +37,19 @@ test('下载使用原有 MP3 和 ZIP 路由，直接复用文件中的音频供�
   await assert.rejects(fetchSongFile(song, signal, async () => reply('error', 'text/plain')), /MP3/);
 });
 
+test('单首和批量 MP3 下载都会提交所选发行封面', async () => {
+  const releaseId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const bodies: string[] = [];
+  const request = async (_url: string, init: { body?: string }) => {
+    bodies.push(init.body ?? '');
+    return reply(mp3, 'audio/mpeg');
+  };
+  await fetchSongFile(song, signal, request, undefined, undefined, undefined, releaseId);
+  await prepareSongBatch([song], signal, () => {}, request, undefined, undefined, undefined,
+    new Map([[`bilibili-video:${song.id}`, releaseId]]));
+  assert.deepEqual(bodies.map(body => JSON.parse(body).coverReleaseId), [releaseId, releaseId]);
+});
+
 test('批量处理 7 首时，超时预算覆盖逐首下载且单批不超过 50 首', () => {
   assert.equal(songBatchTimeout(1), 180_000);
   assert.equal(songBatchTimeout(7), 1_050_000);

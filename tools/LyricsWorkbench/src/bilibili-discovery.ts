@@ -2,8 +2,7 @@ import { BilibiliMedia, bilibiliReleases } from './bilibili-songs';
 import { RequestQueue } from './providers';
 import { SongError, songUserAgent, type SongCatalog, type SongRecord } from './songs';
 import { rankSongs, recordingVariant, songMatchScore, type SongSummary } from './song-types';
-import { readBounded } from './response-body';
-import { bilibiliCoverUrl, tagSongMp3, type SongCover } from './song-metadata';
+import { tagSongMp3, type SongCover } from './song-metadata';
 import { videoSongIdentity, type VideoSearchEvidence } from './video-lyrics';
 
 const host = 'https://api.bilibili.com';
@@ -30,7 +29,7 @@ const length = (value: unknown) => /^\d{1,4}(?::\d{1,2}){1,2}$/.test(str(value))
 
 type Approval = { cid: number; hash: string };
 type Part = { cid: number; page: number; title: string; duration: number };
-type Video = { bvid: string; title: string; uploader: string; parts: Part[]; exportEligible: boolean; coverUrl?: string };
+type Video = { bvid: string; title: string; uploader: string; parts: Part[]; exportEligible: boolean };
 type Hit = { bvid: string; title: string; uploader: string; category: string; duration: number; collection: boolean };
 
 function audioApprovals(raw: string) {
@@ -98,7 +97,7 @@ export class BilibiliDiscovery implements SongCatalog {
       const page = int(row.page, 999), cid = int(row.cid), duration = int(row.duration), title = text(row.part);
       return page && cid && duration ? [{ page, cid, duration, title }] : [];
     });
-    return { bvid, title: text(data.title), uploader: text(object(data.owner).name), parts, exportEligible, coverUrl: bilibiliCoverUrl(data.pic) };
+    return { bvid, title: text(data.title), uploader: text(object(data.owner).name), parts, exportEligible };
   }
 
   private audioBlock(video: Video, part: Part) {
@@ -197,7 +196,8 @@ export class BilibiliDiscovery implements SongCatalog {
     return this.record(video, part, evidence);
   }
 
-  async mp3Source(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string, evidence?: VideoSearchEvidence) {
+  async mp3Source(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string, evidence?: VideoSearchEvidence,
+    selectedCover?: SongCover | (() => Promise<SongCover | undefined>)) {
     const { video, part } = await this.selected(id, signal);
     const blocked = this.audioBlock(video, part);
     if (blocked) throw blocked;
@@ -210,28 +210,18 @@ export class BilibiliDiscovery implements SongCatalog {
     // Keep the raw post title only for recognizing existing legacy files.
     const downloadTitle = this.sourceTitle(video, part);
     const url = `https://www.bilibili.com/video/${video.bvid}/?p=${part.page}`;
-    let coverIssue: 'missing' | 'unavailable' | undefined = video.coverUrl ? undefined : 'missing';
-    const cover = async (): Promise<SongCover | undefined> => {
-      if (!video.coverUrl) return;
-      try {
-        const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
-        const response = await this.request(video.coverUrl, { redirect: 'error', signal: deadline, headers: { 'User-Agent': songUserAgent, Accept: 'image/jpeg, image/png' } });
-        if (response.status !== 200) { await response.body?.cancel(); throw new Error('Cover unavailable'); }
-        const data = await readBounded(response, 2 * 1024 * 1024, deadline);
-        const type = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-        if (type === 'image/jpeg' && data[0] === 255 && data[1] === 216 && data[2] === 255) return { mime: type, data };
-        if (type === 'image/png' && data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { mime: type, data };
-        throw new Error('Invalid cover image');
-      } catch { signal.throwIfAborted(); coverIssue = 'unavailable'; }
-    };
-    return { track, downloadTitle, originalTitle, get coverIssue() { return coverIssue; }, audio: async () => {
-      const [bytes, picture] = await Promise.all([this.media.audio(url, part.duration, this.approvals.get(id)?.hash, signal), cover()]);
-      return tagSongMp3(bytes, track, picture);
+    return { track, downloadTitle, originalTitle, audio: async () => {
+      const [bytes, cover] = await Promise.all([
+        this.media.audio(url, part.duration, this.approvals.get(id)?.hash, signal),
+        typeof selectedCover === 'function' ? selectedCover() : selectedCover,
+      ]);
+      return tagSongMp3(bytes, track, cover);
     } };
   }
 
-  async mp3(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string, evidence?: VideoSearchEvidence) {
-    const { track, downloadTitle, audio } = await this.mp3Source(id, signal, manualArtist, manualTitle, evidence);
+  async mp3(id: string, signal: AbortSignal, manualArtist?: string, manualTitle?: string, evidence?: VideoSearchEvidence,
+    selectedCover?: SongCover | (() => Promise<SongCover | undefined>)) {
+    const { track, downloadTitle, audio } = await this.mp3Source(id, signal, manualArtist, manualTitle, evidence, selectedCover);
     return { track, downloadTitle, body: await audio() };
   }
 

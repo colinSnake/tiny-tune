@@ -30,14 +30,3 @@ export function tagSongMp3(audio: Buffer, song: Pick<SongSummary, 'title' | 'art
   for (let i = 0; i < 4; i++) header[9 - i] = body.length >>> (7 * i) & 127;
   return Buffer.concat([header, body, mp3Payload(audio)]);
 }
-
-/** The image is the source video's cover, not an invented official album cover. */
-export function bilibiliCoverUrl(value: unknown): string | undefined {
-  if (typeof value !== 'string' || value.length > 2048) return;
-  try {
-    const url = new URL(value);
-    if (!['http:', 'https:'].includes(url.protocol) || !/^i[0-9]+[.]hdslb[.]com$/.test(url.hostname) ||
-      !url.pathname.startsWith('/bfs/') || url.username || url.password || url.port || url.hash) return;
-    url.protocol = 'https:'; return url.href;
-  } catch { return; }
-}

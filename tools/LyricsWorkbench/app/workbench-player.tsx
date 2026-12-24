@@ -8,8 +8,12 @@ import type { LyricSource, WorkbenchDetail } from './workbench-state';
 import { Icon } from './ui';
 import { useToast } from './toast';
 import { plainLyricReading, workbenchSongLabel } from './workbench-reading';
+import { checked, failure } from './song-requests';
+import type { SongCoverCandidate } from '../src/song-types';
 
-type PlayerProps = { detail: WorkbenchDetail; result: ItemState; lyricScript?: LyricScript; audioFile?: Blob; autoPlay?: boolean; playRequest?: number; onPlaybackChange?: (playing: boolean) => void; lyricStatus?: ReactNode; lyricSourceControl?: ReactNode; lyricSource?: LyricSource; lyricOptions?: ReactNode; lyricActions?: ReactNode; onRetry?: () => void; retryLabel?: string };
+type PlayerProps = { detail: WorkbenchDetail; result: ItemState; lyricScript?: LyricScript; audioFile?: Blob; autoPlay?: boolean; playRequest?: number;
+  onPlaybackChange?: (playing: boolean) => void; lyricStatus?: ReactNode; lyricSourceControl?: ReactNode; lyricSource?: LyricSource;
+  lyricOptions?: ReactNode; lyricActions?: ReactNode; onRetry?: () => void; retryLabel?: string; coverChoice?: string; onCoverChoice?: (releaseId: string) => void };
 function PlayerStandby({ message, onOpen }: { message: string; onOpen?: () => void }) {
   const content = <><span className="wb-stage-mark"><Icon name={onOpen ? 'play' : 'headphones'} size={25} /></span><span>{message}</span></>;
   return onOpen ? <button type="button" className="wb-stage-placeholder wb-stage-open" onClick={onOpen}>{content}</button>
@@ -30,7 +34,8 @@ export function WorkbenchPlayerWaiting({ searching, submitted, lyricSourceContro
   </div>;
 }
 
-export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScript, audioFile, autoPlay, playRequest, onPlaybackChange, lyricStatus, lyricSourceControl, lyricOptions, lyricActions, onRetry, retryLabel = '重新查词', lyricSource }: PlayerProps) {
+export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScript, audioFile, autoPlay, playRequest, onPlaybackChange, lyricStatus,
+  lyricSourceControl, lyricOptions, lyricActions, onRetry, retryLabel = '重新查词', lyricSource, coverChoice, onCoverChoice }: PlayerProps) {
   const notify = useToast();
   const [blobUrl, setBlobUrl] = useState<string>();
   useEffect(() => {
@@ -50,11 +55,14 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
   const [follow, setFollow] = useState(true);
   const [timelineTailSpace, setTimelineTailSpace] = useState(0);
   const [videoOpen, setVideoOpen] = useState(false);
+  const [coverAttempt, setCoverAttempt] = useState(0);
+  const [coverLookup, setCoverLookup] = useState<{ status: 'loading' } | { status: 'ready'; covers: SongCoverCandidate[] } | { status: 'error'; message: string }>({ status: 'loading' });
   const text = lyricText(result);
   const parsed = useMemo(() => parseLrc(formatLyricText(text ?? '', lyricScript)), [text, lyricScript]);
   const duration = media.url === url ? media.duration : null;
   const clock = media.url === url ? media.clock : 0;
   const song = detail.song;
+  const coverSearchEnabled = song?.provider === 'bilibili-video' && !!song.title && !!song.artist;
   const video = song?.bilibiliVideoId && /^BV[0-9A-Za-z]{10}$/.test(song.bilibiliVideoId)
     ? `https://player.bilibili.com/player.html?bvid=${song.bilibiliVideoId}&page=${song.bilibiliPage ?? 1}&autoplay=1` : undefined;
   const localFormat = song?.provider === 'originals' ? ['授权原档', song.codec, song.album].filter(Boolean).join(' · ')
@@ -70,6 +78,19 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
   const handledRequest = useRef<number | undefined>(undefined);
   const attemptedAutoPlay = useRef(false);
   const playbackCallback = useRef(onPlaybackChange); playbackCallback.current = onPlaybackChange;
+  useEffect(() => {
+    if (!coverSearchEnabled || !song) return;
+    const controller = new AbortController();
+    const params = new URLSearchParams({ provider: song.provider, id: song.id, title: song.title, artist: song.artist, album: song.album });
+    setCoverLookup({ status: 'loading' });
+    void fetch(`/api/song-covers?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]) })
+      .then(checked).then(response => response.json() as Promise<{ covers: SongCoverCandidate[] }>).then(data => {
+        if (!controller.signal.aborted) setCoverLookup({ status: 'ready', covers: Array.isArray(data.covers) ? data.covers : [] });
+      }).catch(error => {
+        if (!controller.signal.aborted) setCoverLookup({ status: 'error', message: failure(error).message });
+      });
+    return () => controller.abort();
+  }, [coverSearchEnabled, song?.provider, song?.id, song?.title, song?.artist, song?.album, coverAttempt]);
   useEffect(() => { setFollow(true); }, [url, text]);
   useEffect(() => {
     const element = audio.current; setPlaying(false);
@@ -167,6 +188,23 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
           : <PlayerStandby message={video ? '在此播放 B 站视频' : song?.availability === 'lyrics-only' ? '此结果仅提供歌词' : !song && !detail.key.startsWith('catalog:') && detail.result.status === 'running' ? '正在获取试听源…' : '暂无可用音源'} onOpen={video ? () => setVideoOpen(true) : undefined} />}
       </div>
       {video && song && <div className="wb-source-caption"><span className="wb-cover" aria-hidden="true"><Icon name="record" size={16} /></span><div><strong title={song.videoSourceTitle ?? song.title}>{song.videoSourceTitle ?? song.title}</strong><small>{song.album || 'B 站投稿'}</small></div></div>}
+      {coverSearchEnabled && song && <div className="wb-cover-picker" aria-label="选择歌曲专辑封面">
+        <div className="wb-cover-picker-heading"><strong>专辑封面</strong><span>{coverChoice ? '已选择，保存时写入 MP3' : '可选择封面，未选择时不添加图片'}</span></div>
+        {coverLookup.status === 'loading' ? <p className="wb-cover-status" role="status"><span className="search-spinner" />正在检索专辑封面…</p>
+          : coverLookup.status === 'error' ? <p className="wb-cover-status" role="status">{coverLookup.message}<button className="text-button" type="button" onClick={() => setCoverAttempt(value => value + 1)}>重试</button></p>
+            : coverLookup.covers.length ? <div className="wb-cover-options">
+              <button type="button" className={`wb-cover-none${coverChoice ? '' : ' selected'}`} aria-pressed={!coverChoice}
+                onClick={() => onCoverChoice?.('')}>不使用封面</button>
+              {coverLookup.covers.map(cover => <div className="wb-cover-card" key={cover.releaseId}>
+                <button type="button" className={`wb-cover-option${coverChoice === cover.releaseId ? ' selected' : ''}`} aria-pressed={coverChoice === cover.releaseId}
+                  aria-label={`选择《${cover.title}》的专辑封面`} onClick={() => onCoverChoice?.(cover.releaseId)}>
+                  <img src={cover.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                  <span>{cover.title}<small>{[cover.artist, cover.date].filter(Boolean).join(' · ')}</small></span>
+                </button>
+                <a className="wb-cover-source" href={cover.sourceUrl} target="_blank" rel="noreferrer">发行记录</a>
+              </div>)}
+            </div> : <p className="wb-cover-status">没有找到带专辑封面的匹配发行。</p>}
+      </div>}
     </section>
     <section className="wb-lyrics-card" aria-labelledby="wb-lyrics-title">
       <div className="wb-lyrics-heading"><h3 id="wb-lyrics-title">歌词</h3>{lyricStatus}

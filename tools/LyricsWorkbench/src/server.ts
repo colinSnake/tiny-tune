@@ -304,6 +304,14 @@ export async function createServer(options: ServerOptions = {}) {
     const provider = songProviders.find(candidate => candidate === value);
     return provider ? catalogs[provider] : false;
   };
+  app.get<{ Querystring: { provider?: string; id?: string; title?: string; artist?: string; album?: string } }>('/api/song-covers', async (request, reply) => {
+    const { provider, id, title, artist, album } = request.query;
+    if (!provider || !id || !validId(provider, id)) return badInput(reply, '无效的歌曲封面查询。');
+    if (provider === 'originals' && !localHeaders(request, reply)) return reply.code(403).send();
+    if (typeof title !== 'string' || !title.trim() || title.length > 120 || typeof artist !== 'string' || !artist.trim() || artist.length > 120 ||
+        album !== undefined && (typeof album !== 'string' || album.length > 120)) return badInput(reply, '请输入有效的歌名和歌手。');
+    return withSongRequest(request, reply, 20_000, async signal => ({ covers: await defaultSources.coverCandidates(title.trim(), artist.trim(), album?.trim() ?? '', signal) }));
+  });
   const searchSources = (request: FastifyRequest) => songProviders.filter(provider => {
     if (provider === 'originals' && !localOrigin(request)) return false;
     const catalog = catalogs[provider];
@@ -450,7 +458,8 @@ export async function createServer(options: ServerOptions = {}) {
     if (!validId(provider, id)) return badInput(reply, '无效的录音 ID。');
     const catalog = getSongCatalog(provider);
     if (!catalog) return reply.code(404).send({ error: '录音来源未启用。' });
-    const optionsBody = request.body as { lyricScript?: unknown; alternate?: unknown; lyricSource?: unknown; timingKey?: unknown; confirmedTimingId?: unknown; videoSearchContext?: unknown; manualArtist?: unknown; manualTitle?: unknown } | undefined | null;
+    const optionsBody = request.body as { lyricScript?: unknown; alternate?: unknown; lyricSource?: unknown; timingKey?: unknown; confirmedTimingId?: unknown;
+      videoSearchContext?: unknown; manualArtist?: unknown; manualTitle?: unknown; coverReleaseId?: unknown } | undefined | null;
     const key = optionsBody?.videoSearchContext;
     const lyricSource = optionsBody?.lyricSource;
     if (lyricSource !== undefined && lyricSource !== 'lrclib' && lyricSource !== 'recording') return badInput(reply, '不支持的歌词来源。');
@@ -470,6 +479,10 @@ export async function createServer(options: ServerOptions = {}) {
     const manualTitle = manualVideoTitle(optionsBody?.manualTitle);
     if (optionsBody?.manualTitle !== undefined && (!manualTitle || provider !== 'bilibili-video' || !['save', 'mp3', 'lyrics'].includes(mode))) {
       return badInput(reply, '请输入有效的歌名（最多 120 个字符，不含路径或控制字符）。');
+    }
+    const coverReleaseId = typeof optionsBody?.coverReleaseId === 'string' ? optionsBody.coverReleaseId : undefined;
+    if (optionsBody?.coverReleaseId !== undefined && (!coverReleaseId || !isMbid(coverReleaseId) || provider !== 'bilibili-video')) {
+      return badInput(reply, '请选择有效的 B 站录音专辑封面。');
     }
     if (mode === 'lyrics') return withSongRequest(request, reply, 25_000, async signal => {
       const { track } = provider === 'bilibili-video' && bilibiliVideos
@@ -522,7 +535,8 @@ export async function createServer(options: ServerOptions = {}) {
           let lyricsIssue: SongLocalSaveResult['lyricsIssue'];
           let videoSource: Awaited<ReturnType<BilibiliDiscovery['mp3Source']>> | undefined;
           if (provider === 'bilibili-video' && bilibiliVideos) {
-            const result = videoSource = await bilibiliVideos.mp3Source(id, signal, manualArtist, manualTitle, videoEvidence(id, key));
+            const cover = coverReleaseId ? () => defaultSources.coverArt(coverReleaseId, signal) : undefined;
+            const result = videoSource = await bilibiliVideos.mp3Source(id, signal, manualArtist, manualTitle, videoEvidence(id, key), cover);
             track = result.track; download = result.audio; legacyVideoTitle = result.downloadTitle;
             if (optionsBody?.timingKey !== undefined || optionsBody?.confirmedTimingId !== undefined) {
               track = confirmTiming(track);
@@ -555,11 +569,12 @@ export async function createServer(options: ServerOptions = {}) {
           }, legacyVideoTitle, lyricScript, videoTargets, signal);
           if (result.status === 'saved' || result.status === 'lyrics-added') local?.invalidate();
           return { ...result, ...(result.audio && !result.lyrics && lyricsIssue ? { lyricsIssue } : {}),
-            ...(result.status === 'saved' && videoSource?.coverIssue ? { coverIssue: videoSource.coverIssue } : {}) };
+            };
         }
         let body: Buffer, filename: string;
         if (mode === 'mp3' && bilibiliVideos) {
-          const download = await bilibiliVideos.mp3(id, signal, manualArtist, manualTitle, videoEvidence(id, key));
+          const cover = coverReleaseId ? () => defaultSources.coverArt(coverReleaseId, signal) : undefined;
+          const download = await bilibiliVideos.mp3(id, signal, manualArtist, manualTitle, videoEvidence(id, key), cover);
           const { title, artist } = download.track;
           const identity = encodeURIComponent(JSON.stringify({ title, artist }));
           reply.header('X-Tinytune-Song', identity);

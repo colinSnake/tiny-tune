@@ -21,6 +21,17 @@ test('source preview starts collapsed and lyric search remains visible in its ow
   assert.match(html, /正在查找歌词/);
 });
 
+test('Bilibili song details show the album-cover picker while other lyric sources do not', () => {
+  const videoHtml = renderToStaticMarkup(createElement(WorkbenchPlayer, { detail, result: detail.result }));
+  assert.match(videoHtml, /class="wb-cover-picker"[^]*专辑封面/);
+  assert.match(videoHtml, /正在检索专辑封面/);
+
+  const lyricOnly: WorkbenchDetail = { ...detail, key: 'lrclib:12', song: { ...detail.song!, provider: 'lrclib',
+    id: '12', availability: 'lyrics-only', bilibiliVideoId: undefined } };
+  const lyricHtml = renderToStaticMarkup(createElement(WorkbenchPlayer, { detail: lyricOnly, result: lyricOnly.result }));
+  assert.doesNotMatch(lyricHtml, /wb-cover-picker/);
+});
+
 test('an explicit timed-lyric action can appear beside the lyric source controls', () => {
   const action = createElement('button', { type: 'button' }, '保存带时码歌词');
   const html = renderToStaticMarkup(createElement(WorkbenchPlayer, { detail, result: detail.result, lyricActions: action }));

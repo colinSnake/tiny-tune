@@ -237,7 +237,7 @@ test('editing the title still recognizes an untagged recording under its origina
   assert.deepEqual(await readdir(f.root), ['收藏']);
 });
 
-test('a real video save embeds title, artist and post cover and follows a manually renamed copy', async t => {
+test('a video save leaves artwork empty instead of reusing the post thumbnail', async t => {
   const { BilibiliDiscovery } = await import('../src/bilibili-discovery');
   const { createServer } = await import('../src/server');
   const { parseBuffer } = await import('music-metadata');
@@ -246,12 +246,11 @@ test('a real video save embeds title, artist and post cover and follows a manual
   t.after(() => rm(root, { recursive: true, force: true }));
   const frame = Buffer.alloc(417); frame.set([255, 251, 144, 100]);
   const audio = Buffer.concat(Array.from({ length: 306 }, () => frame));
-  const cover = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/c2kAAAAASUVORK5CYII=', 'base64');
-  let audioRequests = 0;
+  let audioRequests = 0, thumbnailRequests = 0;
   const discovery = new BilibiliDiscovery({ spacing: 0, media: { available: true, audio: async () => { audioRequests++; return audio; } },
     request: async input => {
       const url = new URL(String(input));
-      if (url.hostname === 'i0.hdslb.com') return new Response(new Uint8Array(cover), { headers: { 'content-type': 'image/png' } });
+      if (url.hostname === 'i0.hdslb.com') thumbnailRequests++;
       return Response.json({ code: 0, data: { bvid: 'BV1FPjy6TEiE', title: '周杰伦-晴天', pic: 'http://i0.hdslb.com/bfs/archive/test.png',
         state: 0, rights: { download: 1 }, pages: [{ page: 1, cid: 31, part: '周杰伦-晴天', duration: 8 }] } });
     } });
@@ -274,8 +273,7 @@ test('a real video save embeds title, artist and post cover and follows a manual
   const metadata = await parseBuffer(bytes, { mimeType: 'audio/mpeg' });
   assert.equal(metadata.common.title, '晴天');
   assert.equal(metadata.common.artist, '周杰伦');
-  assert.equal(metadata.common.picture?.[0].format, 'image/png');
-  assert.deepEqual(metadata.common.picture?.[0].data, new Uint8Array(cover));
+  assert.equal(metadata.common.picture?.length ?? 0, 0);
   await mkdir(join(root, '周杰伦/我的收藏'));
   await rename(join(root, saved.audio), join(root, '周杰伦/我的收藏/晴天（自定义）.mp3'));
   const again = await save();
@@ -283,6 +281,7 @@ test('a real video save embeds title, artist and post cover and follows a manual
   assert.equal(again.json().audio, '周杰伦/我的收藏/晴天（自定义）.mp3');
   assert.deepEqual(await readFile(join(root, again.json().audio)), bytes);
   assert.equal(audioRequests, 1, 'a renamed source-tagged recording must not be downloaded again');
+  assert.equal(thumbnailRequests, 0, 'the Bilibili post thumbnail must never be used as album artwork');
 });
 
 test('unidentified video performers are rejected instead of creating an unknown artist folder', async t => {
@@ -302,13 +301,6 @@ test('an explicitly credited decorated single uses song credits rather than the 
   assert.equal(track.title, '告白气球');
 });
 
-test('cover URLs cannot reach arbitrary hosts, local addresses or redirects', async () => {
-  const { bilibiliCoverUrl } = await import('../src/song-metadata');
-  for (const url of ['http://127.0.0.1/private.jpg', 'https://evil.example/a.png', 'https://i0.hdslb.com@evil.example/bfs/a.jpg',
-    'https://i0.hdslb.com:9443/bfs/a.jpg', 'file:///etc/passwd']) assert.equal(bilibiliCoverUrl(url), undefined);
-  assert.equal(bilibiliCoverUrl('http://i0.hdslb.com/bfs/archive/a.jpg'), 'https://i0.hdslb.com/bfs/archive/a.jpg');
-});
-
 test('legacy untagged artist-prefixed filenames remain discoverable after manual moves', async t => {
   const { LocalMusicLibrary } = await import('../src/local-library');
   const root = await mkdtemp(join(tmpdir(), 'tinytune-save-legacy-moved-'));
@@ -322,18 +314,18 @@ test('legacy untagged artist-prefixed filenames remain discoverable after manual
   assert.equal(scanned.tracks[0].confirmTiming, true);
 });
 
-test('an invalid or unavailable post cover does not prevent tagged audio or write invalid pictures', async () => {
+test('post thumbnail metadata is ignored while tagged audio remains available', async () => {
   const { BilibiliDiscovery } = await import('../src/bilibili-discovery');
   const { parseBuffer } = await import('music-metadata');
   for (const mode of ['invalid', 'unavailable', 'untrusted']) {
-    let coverRequests = 0;
+    let thumbnailRequests = 0;
     const frame = Buffer.alloc(417); frame.set([255, 251, 144, 100]);
     const bytes = Buffer.concat(Array.from({ length: 306 }, () => frame));
     const discovery = new BilibiliDiscovery({ spacing: 0, media: { available: true, audio: async () => bytes }, request: async input => {
       const url = new URL(String(input));
       if (url.pathname.startsWith('/bfs/')) {
-        coverRequests++;
-        return mode === 'invalid' ? new Response('html, not an image', { headers: { 'content-type': 'image/jpeg' } }) : new Response(null, { status: 302, headers: { location: 'http://127.0.0.1/private' } });
+        thumbnailRequests++;
+        return new Response(null, { status: 500 });
       }
       return Response.json({ code: 0, data: { bvid: 'BV1FPjy6TEiE', title: '周杰伦-晴天', pic: mode === 'untrusted' ? 'http://127.0.0.1/bfs/a.jpg' : 'https://i0.hdslb.com/bfs/a.jpg',
         state: 0, rights: { download: 1 }, pages: [{ page: 1, cid: 31, part: '晴天', duration: 8 }] } });
@@ -342,8 +334,7 @@ test('an invalid or unavailable post cover does not prevent tagged audio or writ
     const metadata = await parseBuffer(await source.audio(), { mimeType: 'audio/mpeg' });
     assert.equal(metadata.common.artist, '周杰伦');
     assert.equal(metadata.common.picture?.length ?? 0, 0);
-    assert.equal(source.coverIssue, mode === 'untrusted' ? 'missing' : 'unavailable');
-    assert.equal(coverRequests, mode === 'untrusted' ? 0 : 1);
+    assert.equal(thumbnailRequests, 0);
   }
 });
 

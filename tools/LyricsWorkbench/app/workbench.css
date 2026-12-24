@@ -270,6 +270,24 @@ body:has(.wb-shell) {
 .wb-source-caption strong { font-size:12px; font-weight:640; }
 .wb-source-caption small { margin-top:3px; color:var(--muted); font-size:11px; }
 .wb-source-caption .wb-cover { height:29px; width:29px; flex:none; border:0; border-radius:7px; background:var(--wb-stage-mark); color:var(--accent); }
+.wb-cover-picker { width:min(100%,640px); margin:10px auto 0; padding:10px; border:1px solid var(--line); border-radius:9px; background:var(--paper); }
+.wb-cover-picker-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px; }
+.wb-cover-picker-heading strong { font-size:11px; font-weight:650; }
+.wb-cover-picker-heading span,.wb-cover-status { color:var(--muted); font-size:10px; line-height:1.45; }
+.wb-cover-status { display:flex; align-items:center; gap:7px; margin:0; }
+.wb-cover-status .search-spinner { width:12px; height:12px; flex:none; }
+.wb-cover-options { display:grid; grid-template-columns:repeat(auto-fill,minmax(92px,1fr)); gap:8px; }
+.wb-cover-none { align-self:start; min-height:31px; padding:5px 8px; border:1px solid var(--line); border-radius:7px; background:var(--paper); color:var(--muted); font-size:10px; }
+.wb-cover-card { min-width:0; }
+.wb-cover-option { display:flex; width:100%; min-width:0; flex-direction:column; gap:5px; padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--ink); text-align:left; }
+.wb-cover-option img { display:block; width:100%; aspect-ratio:1; object-fit:cover; border-radius:5px; background:var(--wb-stage-mark); }
+.wb-cover-option > span { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:9px; line-height:1.35; }
+.wb-cover-option small { display:block; margin-top:2px; overflow:hidden; text-overflow:ellipsis; color:var(--muted); font-size:8px; }
+.wb-cover-none:hover,.wb-cover-option:hover,.wb-cover-none.selected,.wb-cover-option.selected { border-color:var(--accent); }
+.wb-cover-none.selected,.wb-cover-option.selected { background:var(--wb-stage-mark); color:var(--accent); }
+.wb-cover-none:focus-visible,.wb-cover-option:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.wb-cover-source { display:block; margin:4px 2px 0; color:var(--muted); font-size:9px; text-decoration:none; }
+.wb-cover-source:hover { color:var(--accent); text-decoration:underline; }
 .wb-lyrics-card { max-block-size:min(570px,70dvh); min-block-size:180px; padding:0 0 10px; border-radius:14px; background:linear-gradient(110deg,var(--wb-reading-wash),transparent); }
 .wb-lyrics-heading { min-height:57px; flex-wrap:wrap; margin:0; padding:6px 16px; gap:7px; background:transparent; }
 .wb-lyrics-heading h3 { font-size:17px; }

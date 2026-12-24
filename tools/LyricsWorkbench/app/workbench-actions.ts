@@ -20,7 +20,8 @@ type PendingArtistAction = { rows: WorkspaceRow[]; mode: 'save' | 'export'; trac
 const saveReason: Record<LocalSaveResult['status'], string> = { saved: '已保存', exists: '已有歌词', changed: '音频或歌词文件已变化，请重新搜索',
   review: '歌词候选过期或未通过核对，请重新查词', ambiguous: '存在同名音频，未写入', unsynced: '没有可用时码，未保存歌词',
   'different-lyrics': '时码版本的文字与本地歌词不同，已保留原文件', error: '写入失败' };
-export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<string, number>, lyricScript: LyricScript) {
+export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<string, number>, lyricScript: LyricScript,
+  coverChoices: ReadonlyMap<string, string> = new Map()) {
   const notify = useToast();
   const [job, setJob] = useState<{ busy: true; mode: 'save' | 'export'; message: string } | { busy: false; files?: SavedFileLocation[] }>();
   function finish(message: ToastMessage, files?: SavedFileLocation[]) {
@@ -126,7 +127,6 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
         else plainLyrics++;
       } else if (result.lyricsKind === 'protected') warnProtectedLyrics(title);
       if (result.residualGlyphs?.length) lyricWarnings.push(`${title}：字形待核对（${result.residualGlyphs.slice(0, 8).join('、')}）`);
-      if (result.coverIssue === 'unavailable') lyricWarnings.push(`${title}：投稿封面暂时下载失败`);
       if (result.status === 'saved' && result.audio && !result.lyrics) audioOnly++;
       if (result.lyricsIssue === 'missing') missingLyrics++;
       else if (result.lyricsIssue) {
@@ -153,7 +153,8 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
     try {
       if (mode === 'export' && targets.length === 1 && songs.length === 1) {
         const song = songs[0], edits = metadata.get(songKey(song));
-        const file = await fetchSongFile(song, signal, undefined, lyricScript, edits, song.acceptsTiming ? approval : undefined);
+        const file = await fetchSongFile(song, signal, undefined, lyricScript, edits, song.acceptsTiming ? approval : undefined,
+          coverChoices.get(songKey(song)));
         signal.throwIfAborted(); download(file.name, file.file); remember([{ item: song, audio: file.audio }]);
         finish({ kind: glyphNotice(file.bundle?.lyricInfo.residualGlyphs) ? 'warning' : 'success', message: `已发起「${edits?.manualTitle ?? song.title}」的${!file.bundle ? ' MP3 下载。' : file.bundle.lyricInfo.kind === 'plain' ? '音频与纯文本歌词下载（无时码）。' : '音频与配套歌词下载。'}${glyphNotice(file.bundle?.lyricInfo.residualGlyphs)}` }); return;
       }
@@ -168,6 +169,7 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
               const result = await jsonRequest<SongLocalSaveResult>(`${trackPath(track)}/save`, signal,
                 { lyricScript, ...approval, ...(track.provider === 'bilibili-video' ? { lyricSource: state.lyricSource === 'recording' ? 'recording' : 'lrclib' } : {}),
                   ...videoMetadataPayload(track, edits),
+                  ...(coverChoices.get(songKey(track)) ? { coverReleaseId: coverChoices.get(songKey(track)) } : {}),
                   ...(track.provider === 'lrclib' && track.id !== row.track.id ? { alternate: true } : {}) });
               recordSave(row, result, edits?.manualTitle ?? track.title);
             } catch (error) { signal.throwIfAborted(); skipped.push(`${row.track.title}：${failure(error).message}`); }
@@ -250,7 +252,8 @@ export function useWorkbenchActions(state: WorkbenchState, choices: ReadonlyMap<
           done = 1;
         } else {
           const songBatch = songs.length ? await prepareSongBatch(songs, signal,
-            progress => setJob({ busy: true, mode, message: `下载 ${progress.current}/${progress.total} · ${progress.title ?? ''}` }), undefined, undefined, lyricScript, metadata) : undefined;
+            progress => setJob({ busy: true, mode, message: `下载 ${progress.current}/${progress.total} · ${progress.title ?? ''}` }), undefined, undefined, lyricScript, metadata,
+            coverChoices) : undefined;
           if (songBatch) {
             if (songBatch.residualGlyphs.length) lyricWarnings.push(glyphNotice(songBatch.residualGlyphs));
             for (const track of songBatch.remaining) skipped.push(`${track.title}：${songBatch.error?.message ?? '未能下载'}`);

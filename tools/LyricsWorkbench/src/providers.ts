@@ -3,6 +3,8 @@ import { BodyTooLarge, readBounded } from './response-body';
 import { Converter } from 'opencc-js/cn2t';
 import { candidateResult, matchLyrics, normalize, timingFits } from './match';
 import { lyricNameKey, matchVideoLyrics, matchesLyricIdentity, videoLyricQuery } from './video-lyrics';
+import type { SongCover } from './song-metadata';
+import type { SongCoverCandidate } from './song-types';
 import type { Artist, LyricCandidate, Track, TrackPage } from './types';
 
 export class UpstreamError extends Error {
@@ -104,6 +106,21 @@ const rows = (input: unknown, field: string): Row[] => {
 };
 export const isMbid = (value: string) => /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
 const agent = 'TinytuneLyricsWorkbench/0.1.0 (https://github.com/colinSnake/tiny-tune)';
+const mbidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const quote = (value: string) => value.replace(/[\\"]/g, '\\$&').slice(0, 120);
+const redirectStatuses = new Set([301, 302, 303, 307, 308]);
+
+function coverArchiveRedirect(value: string | null, releaseId: string) {
+  if (!value) return;
+  try {
+    const url = new URL(value, 'https://coverartarchive.org');
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || url.hash) return;
+    if (url.hostname === 'coverartarchive.org' && !url.pathname.startsWith(`/release/${releaseId}/front`)) return;
+    if (url.hostname === 'archive.org' && !url.pathname.startsWith(`/download/mbid-${releaseId}/`)) return;
+    if (url.hostname !== 'coverartarchive.org' && url.hostname !== 'archive.org' && !url.hostname.endsWith('.archive.org')) return;
+    return url.href;
+  } catch { return; }
+}
 
 let traditional: ReturnType<typeof Converter> | undefined;
 
@@ -192,6 +209,95 @@ export class MusicSources {
         ...(isrcs.length ? { isrcs } : {}) };
     }
     return { track: full, result: await this.lyrics(full, signal) };
+  }
+
+  async coverCandidates(title: string, artist: string, album = '', signal?: AbortSignal): Promise<SongCoverCandidate[]> {
+    const query = `recording:"${quote(title)}" AND artist:"${quote(artist)}"`;
+    const data = object(await this.query('catalog', '/ws/2/recording', {
+      query, fmt: 'json', limit: '10', inc: 'artist-credits+releases',
+    }, signal, 1024 * 1024));
+    const recordings = rows(data.recordings, 'recordings').slice(0, 10);
+    const releases = new Map<string, { candidate: SongCoverCandidate; rank: number }>();
+    const requestedTitle = normalize(title), requestedArtist = normalize(artist), requestedAlbum = normalize(album);
+    for (const recording of recordings) {
+      const recordingTitle = string(recording.title).trim();
+      const credits = Array.isArray(recording['artist-credit']) ? recording['artist-credit'] : [];
+      const recordingArtist = credits.map(value => {
+        const credit = object(value);
+        return (string(credit.name) || string(object(credit.artist).name)) + string(credit.joinphrase);
+      }).join('').trim();
+      const releaseRows = Array.isArray(recording.releases) ? recording.releases : [];
+      for (const value of releaseRows) {
+        const release = object(value);
+        const releaseId = string(release.id);
+        const releaseTitle = string(release.title).trim();
+        const date = string(release.date, 32).trim();
+        if (!mbidPattern.test(releaseId) || !releaseTitle || !recordingTitle || !recordingArtist) continue;
+        const candidate: SongCoverCandidate = { releaseId, title: releaseTitle, artist: recordingArtist,
+          ...(date ? { date } : {}), imageUrl: `https://coverartarchive.org/release/${releaseId}/front-250`,
+          sourceUrl: `https://musicbrainz.org/release/${releaseId}` };
+        const rank = Number(normalize(recordingTitle) === requestedTitle) * 4 + Number(normalize(recordingArtist) === requestedArtist) * 2 +
+          Number(!!requestedAlbum && normalize(releaseTitle) === requestedAlbum);
+        if ((releases.get(releaseId)?.rank ?? -1) < rank) releases.set(releaseId, { candidate, rank });
+      }
+    }
+    const ordered = [...releases.values()].sort((a, b) => b.rank - a.rank).slice(0, 10);
+    const checks = await Promise.allSettled(ordered.map(async ({ candidate }) => {
+      signal?.throwIfAborted();
+      const response = await this.request(candidate.imageUrl, { signal, redirect: 'manual', cache: 'no-store',
+        headers: { 'User-Agent': agent, Accept: 'image/jpeg, image/png' } });
+      if (response.status === 404) { await response.body?.cancel(); return undefined; }
+      if (response.status === 429 || response.status === 503) {
+        const seconds = Number(response.headers.get('retry-after'));
+        await response.body?.cancel();
+        throw new UpstreamError('封面来源暂时限流，请稍后重试。', Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds : 30) * 1000,
+          response.status);
+      }
+      const valid = redirectStatuses.has(response.status) && !!coverArchiveRedirect(response.headers.get('location'), candidate.releaseId);
+      await response.body?.cancel();
+      if (!valid) throw new UpstreamError('封面来源没有返回可用的专辑图片。');
+      return candidate;
+    }));
+    signal?.throwIfAborted();
+    const found = checks.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+    if (!found.length) {
+      const error = checks.find(result => result.status === 'rejected') as PromiseRejectedResult | undefined;
+      if (error) throw error.reason;
+    }
+    return found.slice(0, 6);
+  }
+
+  async coverArt(releaseId: string, signal?: AbortSignal): Promise<SongCover> {
+    if (!mbidPattern.test(releaseId)) throw new UpstreamError('无效的专辑封面记录。');
+    const requestSignal = signal ?? new AbortController().signal;
+    let url = `https://coverartarchive.org/release/${releaseId}/front-1200`;
+    for (let redirects = 0; redirects <= 3; redirects++) {
+      requestSignal.throwIfAborted();
+      const response = await this.request(url, { signal: requestSignal, redirect: 'manual', cache: 'no-store',
+        headers: { 'User-Agent': agent, Accept: 'image/jpeg, image/png' } });
+      if (response.status === 200) {
+        const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+        const bytes = await readBounded(response, 5 * 1024 * 1024, requestSignal).catch(error => {
+          requestSignal.throwIfAborted();
+          throw new UpstreamError(error instanceof BodyTooLarge ? '专辑封面超过大小上限。' : '无法读取专辑封面。');
+        });
+        if (mime === 'image/jpeg' && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { mime, data: bytes };
+        if (mime === 'image/png' && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { mime, data: bytes };
+        throw new UpstreamError('专辑封面不是有效的 JPEG 或 PNG 图片。');
+      }
+      if (response.status === 404) { await response.body?.cancel(); throw new UpstreamError('所选专辑没有可用封面。'); }
+      if (response.status === 429 || response.status === 503) {
+        const seconds = Number(response.headers.get('retry-after'));
+        await response.body?.cancel();
+        throw new UpstreamError('封面来源暂时限流，请稍后重试。', Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds : 30) * 1000,
+          response.status);
+      }
+      const destination = redirectStatuses.has(response.status) ? coverArchiveRedirect(response.headers.get('location'), releaseId) : undefined;
+      await response.body?.cancel();
+      if (!destination) throw new UpstreamError('专辑封面来源返回了无效的跳转地址。');
+      url = destination;
+    }
+    throw new UpstreamError('专辑封面跳转次数过多。');
   }
 
   private lyricCandidate(row: Row): LyricCandidate {

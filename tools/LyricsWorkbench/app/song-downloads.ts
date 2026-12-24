@@ -38,7 +38,7 @@ export const songWithManualMetadata = (item: SongSummary, { manualArtist, manual
 });
 
 export async function fetchSongFile(item: SongSummary, signal: AbortSignal, request: FetchSong = fetch, lyricScript?: LyricScript, metadata?: VideoMetadataOverride,
-  approval?: { timingKey: string; confirmedTimingId: number }): Promise<SongFile> {
+  approval?: { timingKey: string; confirmedTimingId: number }, coverReleaseId?: string): Promise<SongFile> {
   signal.throwIfAborted();
   if (!canDownload(item) && !(approval && item.acceptsTiming)) throw new RequestFailure('这个结果没有可下载的音频。');
   const format = item.audioFormat ?? 'mp3';
@@ -46,9 +46,10 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
   const mp3 = item.availability === 'audio-only';
   const type = mp3 ? 'audio/mpeg' : 'application/zip';
   const overrides = mp3 ? videoMetadataPayload(item, metadata) : {};
-  const payload = mp3 ? Object.keys(overrides).length ? overrides : undefined : lyricScript || approval ? { lyricScript, ...approval } : undefined;
+  const payload = mp3 ? { ...overrides, ...(coverReleaseId ? { coverReleaseId } : {}) }
+    : lyricScript || approval ? { lyricScript, ...approval } : undefined;
   const response = await checked(await request(`${trackPath(item)}/${mp3 ? 'mp3' : 'download'}`, { method: 'POST', signal,
-    ...(payload ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}) }));
+    ...(payload && Object.keys(payload).length ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) } : {}) }));
   if (response.headers.get('content-type')?.split(';')[0] !== type) {
     throw new RequestFailure(mp3 ? '服务端未返回完整 MP3。' : '服务端未返回整曲下载包。');
   }
@@ -110,7 +111,8 @@ export async function fetchSongFile(item: SongSummary, signal: AbortSignal, requ
 }
 
 export async function prepareSongBatch(items: readonly SongSummary[], signal: AbortSignal, progress: (value: BatchProgress) => void,
-  request: FetchSong = fetch, budget = maxBatchBytes, lyricScript?: LyricScript, metadata: ReadonlyMap<string, VideoMetadataOverride> = new Map()): Promise<BatchResult> {
+  request: FetchSong = fetch, budget = maxBatchBytes, lyricScript?: LyricScript, metadata: ReadonlyMap<string, VideoMetadataOverride> = new Map(),
+  coverChoices: ReadonlyMap<string, string> = new Map()): Promise<BatchResult> {
   const tracks = [...new Map(items.filter(canDownload).map(track => [songKey(track), track])).values()];
   signal.throwIfAborted();
   const { default: JSZip } = await import('jszip');
@@ -126,7 +128,7 @@ export async function prepareSongBatch(items: readonly SongSummary[], signal: Ab
     const archiveItem = songWithManualMetadata(item, edits);
     progress({ current: index + 1, total: tracks.length, title: archiveItem.title });
     try {
-      const song = await fetchSongFile(item, signal, request, lyricScript, edits);
+      const song = await fetchSongFile(item, signal, request, lyricScript, edits, undefined, coverChoices.get(songKey(item)));
       if (size + song.file.size > budget) {
         error = { message: '已达到单个批量 ZIP 的体积上限，剩余歌曲可另行下载。' };
         remaining.push(...tracks.slice(index));

@@ -12,7 +12,7 @@ import { WorkbenchSaveLocations } from './workbench-save-locations';
 import { WorkbenchThemeToggle } from './workbench-theme';
 import { useWorkbench, type LyricSource, type SongSearchSource } from './workbench-state';
 import { Icon, Status } from './ui';
-import { canDownload } from './song-downloads';
+import { canDownload, songKey } from './song-downloads';
 import { lyricText } from '../src/export';
 import { defaultLyricScript, type LyricScript } from '../src/lyric-script';
 import { validatedLyricKind } from '../src/lyric-quality';
@@ -29,8 +29,9 @@ export default function Workbench() {
   const composing = useRef(false);
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const [choices, setChoices] = useState<Map<string, number>>(new Map());
+  const [coverChoices, setCoverChoices] = useState<ReadonlyMap<string, string>>(new Map());
   const [lyricScript, setLyricScript] = useState<LyricScript>(defaultLyricScript);
-  const actions = useWorkbenchActions(state, choices, lyricScript);
+  const actions = useWorkbenchActions(state, choices, lyricScript, coverChoices);
   const [correcting, setCorrecting] = useState(false);
   const [playingKey, setPlayingKey] = useState('');
   const [previewRequest, setPreviewRequest] = useState<{ key: string; id: number }>();
@@ -92,7 +93,17 @@ export default function Workbench() {
     <option value="lrclib">LRCLIB</option>
   </select>;
   function chooseVersion(version: SongSummary) { state.chooseVersion(version); }
-  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (composing.current || !state.query.trim()) return; state.search(); setChecked(new Set()); setChoices(new Map()); setPlayingKey(''); setPreviewRequest(undefined); }
+  function submit(event: FormEvent<HTMLFormElement>) { event.preventDefault(); if (composing.current || !state.query.trim()) return; state.search(); setChecked(new Set()); setChoices(new Map()); setCoverChoices(new Map()); setPlayingKey(''); setPreviewRequest(undefined); }
+  function chooseCover(releaseId: string) {
+    if (!detail?.song) return;
+    const key = songKey(detail.song);
+    setCoverChoices(previous => {
+      const next = new Map(previous);
+      if (releaseId) next.set(key, releaseId);
+      else next.delete(key);
+      return next;
+    });
+  }
   function runAction(mode: 'save' | 'export') {
     if (!activeRows.length) return;
     const approval = activeRows.length === 1 && chosen && detail?.key === activeRows[0].key && (!requiresLyricChoice || candidateId !== undefined)
@@ -155,6 +166,7 @@ export default function Workbench() {
           {!detail ? <WorkbenchPlayerWaiting searching={state.searching || !!state.selected} submitted={!!state.submitted} lyricSourceControl={lyricSourceControl} />
             : <WorkbenchPlayer key={detail.key} detail={detail} autoPlay={state.autoPlay} playRequest={previewRequest?.key === detail.key ? previewRequest.id : undefined}
               onPlaybackChange={playing => setPlayingKey(previous => playing ? detail.key : previous === detail.key ? '' : previous)}
+              coverChoice={detail.song ? coverChoices.get(songKey(detail.song)) : undefined} onCoverChoice={chooseCover}
               result={chosen?.result ?? detail.result} lyricScript={lyricScript} audioFile={actions.audioFiles.get(detail.song ? `${detail.song.provider}:${detail.song.id}` : '')}
               lyricSourceControl={lyricSourceControl} lyricSource={state.lyricSource} lyricStatus={hasTimingReview && candidateId === undefined ? <span className="status status-review">时码待核对</span> : detail.result.status !== 'error' && <Status result={chosen?.result ?? detail.result} />} onRetry={detail.result.status !== 'running' && !detail.findingTiming ? retryLyrics : undefined}
               lyricActions={canSaveStandaloneLyric && <button className="text-button" type="button" disabled={busy}
@@ -186,7 +198,7 @@ export default function Workbench() {
     </section>
 
     {correcting && detail?.song && <WorkbenchArtistDialog tracks={[detail.song]} mode="lookup" onDismiss={() => setCorrecting(false)}
-      onConfirm={metadata => { setCorrecting(false); clearLyricChoice(); state.correctVideo(metadata.get(detail.key) ?? {}); }} />}
+      onConfirm={metadata => { setCorrecting(false); clearLyricChoice(); setCoverChoices(previous => { const next = new Map(previous); next.delete(songKey(detail.song!)); return next; }); state.correctVideo(metadata.get(detail.key) ?? {}); }} />}
     {actions.artistRequest && <WorkbenchArtistDialog tracks={actions.artistRequest.tracks}
       mode={actions.artistRequest.mode} onConfirm={actions.confirmArtists} onDismiss={actions.cancelArtists} />}
 

@@ -31,7 +31,6 @@ export type SongLocalSaveResult = {
   lyricsIssue?: 'missing' | 'unsynced' | 'unavailable';
   lyricsKind?: 'plain' | 'protected';
   residualGlyphs?: string[];
-  coverIssue?: 'missing' | 'unavailable';
 };
 
 async function openDirectory(base: string, folders: string[], create: boolean) {
