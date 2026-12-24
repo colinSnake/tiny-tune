@@ -60,7 +60,7 @@ public final class Player {
     @ObservationIgnored private var resolver: Resolver?
     @ObservationIgnored private let artworkURL: ArtworkURLResolver
     @ObservationIgnored private let systemArtwork: SystemPlaybackArtwork
-    @ObservationIgnored private let usesBluetoothAudio: @MainActor () -> Bool
+    @ObservationIgnored private let bluetoothOutputLatency: @MainActor () -> TimeInterval?
     @ObservationIgnored private var bluetoothLyrics: BluetoothLyrics?
     @ObservationIgnored private var publishedLyric: String?
     @ObservationIgnored private var opened: PlayableResource?
@@ -68,6 +68,7 @@ public final class Player {
     @ObservationIgnored private var end: NSObjectProtocol?
     @ObservationIgnored private var failure: NSObjectProtocol?
     @ObservationIgnored private var clock: Any?
+    @ObservationIgnored private var usesLyricClock = false
     @ObservationIgnored private var opening: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
     @ObservationIgnored private var wantsSound = false
@@ -93,11 +94,11 @@ public final class Player {
     }
 
     init(snapshotStore: PlaybackSnapshotStore, artworkURL: @escaping ArtworkURLResolver = { _ in nil },
-         usesBluetoothAudio: @escaping @MainActor () -> Bool = { BluetoothLyrics.usesBluetoothAudio },
+         bluetoothOutputLatency: @escaping @MainActor () -> TimeInterval? = { BluetoothLyrics.currentOutputLatency },
          fallbackArtwork: @escaping @MainActor () -> CGImage? = { nil }) {
         self.snapshotStore = snapshotStore
         self.artworkURL = artworkURL
-        self.usesBluetoothAudio = usesBluetoothAudio
+        self.bluetoothOutputLatency = bluetoothOutputLatency
         systemArtwork = SystemPlaybackArtwork(fallback: fallbackArtwork)
     }
 
@@ -150,6 +151,12 @@ public final class Player {
         publishSystemState()
     }
 
+    public func setBluetoothLyricsDisplay(usesTitle: Bool, delays: [UUID: BluetoothLyricsDelay],
+                                          split: @escaping @MainActor (String) -> [String]) {
+        bluetoothLyrics?.setDisplay(usesTitle: usesTitle, delays: delays, split: split)
+        refreshBluetoothOutput()
+    }
+
     /// Session only. A timed stop can span multiple songs. A track stop belongs to this song.
     public func setSleepTimer(_ timer: SleepTimer?) {
         sleepTask?.cancel()
@@ -166,11 +173,19 @@ public final class Player {
         }
     }
 
-    public func connectSystemControls() {
-        guard clock == nil else { return }
-        clock = engine.addPeriodicTimeObserver(forInterval: .init(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] _ in
+    private func observePosition(forLyrics: Bool) {
+        guard clock == nil || usesLyricClock != forLyrics else { return }
+        if let clock { engine.removeTimeObserver(clock) }
+        usesLyricClock = forLyrics
+        let interval = CMTime(seconds: forLyrics ? 0.1 : 0.25, preferredTimescale: 600)
+        clock = engine.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.tick() }
         }
+    }
+
+    public func connectSystemControls() {
+        guard clock == nil else { return }
+        observePosition(forLyrics: false)
         let center = MPRemoteCommandCenter.shared()
         remoteTargets = [
             (center.playCommand, center.playCommand.addTarget { [weak self] _ in
@@ -685,7 +700,7 @@ public final class Player {
 
     private func tick() {
         samplePosition()
-        if bluetoothLyrics?.line(at: position) != publishedLyric { publishNowPlayingInfo() }
+        if bluetoothLyrics?.line(at: position, duration: duration) != publishedLyric { publishNowPlayingInfo() }
         if phase == .playing, lastCheckpoint.map({ $0.duration(to: .now) >= .seconds(5) }) ?? true {
             persistCheckpoint()
         }
@@ -727,10 +742,12 @@ public final class Player {
     }
 
     private func publishNowPlayingInfo() {
-        bluetoothLyrics?.update(track: phase == .playing && usesBluetoothAudio() ? current : nil) { [weak self] in
+        let latency = phase == .playing && bluetoothLyrics != nil ? bluetoothOutputLatency() : nil
+        bluetoothLyrics?.update(track: latency == nil ? nil : current, outputLatency: latency ?? 0) { [weak self] in
             self?.publishNowPlayingInfo()
         }
-        publishedLyric = bluetoothLyrics?.line(at: position)
+        observePosition(forLyrics: bluetoothLyrics?.hasTimedLyrics == true)
+        publishedLyric = bluetoothLyrics?.line(at: position, duration: duration)
         let now = MPNowPlayingInfoCenter.default()
         guard let current, phase != .failed else {
             systemArtwork.update(url: nil) {}
@@ -740,11 +757,15 @@ public final class Player {
             #endif
             return
         }
-        var info: [String: Any] = [MPMediaItemPropertyTitle: publishedLyric ?? current.metadata.title,
+        var info: [String: Any] = [MPMediaItemPropertyTitle: current.metadata.title,
                                    MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
                                    MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
                                    MPMediaItemPropertyPlaybackDuration: duration]
         info[MPMediaItemPropertyArtist] = current.metadata.artist
+        if let publishedLyric {
+            let key = bluetoothLyrics?.usesTitle == true ? MPMediaItemPropertyTitle : MPMediaItemPropertyArtist
+            info[key] = publishedLyric
+        }
         info[MPMediaItemPropertyAlbumTitle] = current.metadata.album
         systemArtwork.update(url: artworkURL(current)) { [weak self] in self?.publishNowPlayingInfo() }
         info[MPMediaItemPropertyArtwork] = systemArtwork.value

@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "“%@” will be deleted. Your songs will stay in the library." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将删除歌单“%@”，音乐库里的歌曲会保留。"
+          }
+        }
+      }
+    },
     "%@ · %@" : {
       "localizations" : {
         "en" : {
@@ -358,6 +368,26 @@
         }
       }
     },
+    "About 10 characters" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每段约 10 字"
+          }
+        }
+      }
+    },
+    "About 14 characters" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "每段约 14 字"
+          }
+        }
+      }
+    },
     "About Tinytune" : {
       "localizations" : {
         "zh-Hans" : {
@@ -510,6 +540,16 @@
         }
       }
     },
+    "Artist Field" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌手栏"
+          }
+        }
+      }
+    },
     "Artists" : {
       "localizations" : {
         "zh-Hans" : {
@@ -537,6 +577,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "需要重新授权"
+          }
+        }
+      }
+    },
+    "Automatic Compensation" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动补偿"
           }
         }
       }
@@ -902,6 +952,19 @@
         }
       }
     },
+    "Delay by %@ ms" : {
+
+    },
+    "Delay by %lld ms" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "延后 %lld 毫秒"
+          }
+        }
+      }
+    },
     "Delete Playlist" : {
       "localizations" : {
         "zh-Hans" : {
@@ -955,16 +1018,6 @@
         }
       }
     },
-    "During Bluetooth playback, the current lyric replaces the song title on the car display and Lock Screen. Some car displays may not refresh." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "蓝牙播放时，车机和锁屏的歌名栏会显示当前歌词。部分车机可能无法逐句刷新。"
-          }
-        }
-      }
-    },
     "Edit Display Names" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1011,6 +1064,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法恢复文件夹访问。请在「来源」里重新授权原文件夹。"
+          }
+        }
+      }
+    },
+    "Full Line" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "整句"
           }
         }
       }
@@ -1156,22 +1219,22 @@
         }
       }
     },
-    "Local Music Folder" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "本地音乐文件夹"
-          }
-        }
-      }
-    },
     "Local Library" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "本地曲库"
+          }
+        }
+      }
+    },
+    "Local Music Folder" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地音乐文件夹"
           }
         }
       }
@@ -1197,12 +1260,32 @@
         }
       }
     },
+    "Long Lines" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "长句显示"
+          }
+        }
+      }
+    },
     "Lyrics" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "歌词"
+          }
+        }
+      }
+    },
+    "Lyrics Field" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示位置"
           }
         }
       }
@@ -1234,6 +1317,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "管理"
+          }
+        }
+      }
+    },
+    "Manual Delay" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手动延后"
           }
         }
       }
@@ -1616,6 +1709,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "原文件不会移动或修改。"
+          }
+        }
+      }
+    },
+    "Original Timing" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "原始时码"
           }
         }
       }
@@ -2486,6 +2589,26 @@
         }
       }
     },
+    "Timing for This Song" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本曲歌词时间"
+          }
+        }
+      }
+    },
+    "Title Field" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌名栏"
+          }
+        }
+      }
+    },
     "Title, artist or album" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2634,16 +2757,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "你的音乐，始终留在自己的设备里。"
-          }
-        }
-      }
-    },
-    "“%@” will be deleted. Your songs will stay in the library." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "将删除歌单“%@”，音乐库里的歌曲会保留。"
           }
         }
       }

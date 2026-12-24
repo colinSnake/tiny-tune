@@ -56,6 +56,17 @@ final class NowPlayingPresentationTests: XCTestCase {
         XCTAssertEqual(lyrics.index(at: 11.99), 0)
     }
 
+    func testBluetoothSegmentsUsePhraseBreaksAndAllowFullLines() {
+        let text = "山谷吹来晚风点亮了灯，远方的船已驶入了港湾"
+        XCTAssertEqual(LyricLineBreaker.segments(text, columns: 14), ["山谷吹来晚风点亮了灯，", "远方的船已驶入了港湾"])
+        XCTAssertEqual(LyricLineBreaker.segments(text, columns: 0), [text])
+        let short = "一二三四五六七八九十甲乙"
+        XCTAssertEqual(LyricLineBreaker.segments(short, columns: 14), [short])
+        XCTAssertEqual(LyricLineBreaker.segments(short, columns: 10).count, 2)
+        let long = String(repeating: "晚风🎶👨‍👩‍👧‍👧", count: 8)
+        XCTAssertEqual(LyricLineBreaker.segments(long, columns: 10).joined(), long)
+    }
+
     func testBreaksBalanceUnspacedChineseAndPreserveLongTextAndEmoji() {
         let breaker = LyricLineBreaker(width: 428, size: 23)
         let short = "我们在夏日的黄昏沿着长长的河岸走回家"

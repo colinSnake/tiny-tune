@@ -102,6 +102,39 @@ final class AppState {
     let importedLyrics: ImportedLyricsStore
 
     #if os(iOS)
+    struct BluetoothDisplay: Codable {
+        enum Length: Int, Codable { case short = 10, standard = 14, full = 0 }
+        var usesTitle = false
+        var length = Length.standard
+        var delays: [UUID: BluetoothLyricsDelay] = [:]
+
+        private static let key = "playback.bluetoothLyrics.display"
+
+        static func load() -> Self {
+            guard let data = UserDefaults.standard.data(forKey: key),
+                  let display = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+            return display
+        }
+
+        func save() {
+            if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: Self.key) }
+        }
+    }
+
+    var bluetoothDisplay = BluetoothDisplay.load() {
+        didSet {
+            bluetoothDisplay.save()
+            applyBluetoothDisplay()
+        }
+    }
+
+    private func applyBluetoothDisplay() {
+        let columns = bluetoothDisplay.length.rawValue
+        player.setBluetoothLyricsDisplay(usesTitle: bluetoothDisplay.usesTitle, delays: bluetoothDisplay.delays) {
+            LyricLineBreaker.segments($0, columns: columns)
+        }
+    }
+
     private static let bluetoothLyricsKey = "playback.bluetoothLyrics"
     var bluetoothLyricsEnabled = UserDefaults.standard.bool(forKey: AppState.bluetoothLyricsKey) {
         didSet {
@@ -116,6 +149,7 @@ final class AppState {
         player.configureBluetoothLyrics(enabled: bluetoothLyricsEnabled) { [weak self] track in
             try? await self?.lyrics(for: track)?.document
         }
+        if bluetoothLyricsEnabled { applyBluetoothDisplay() }
         #endif
     }
 

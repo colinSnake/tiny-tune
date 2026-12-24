@@ -256,17 +256,56 @@ struct PersonalLibrary: View {
     #if os(iOS)
     private var bluetoothLyricsToggle: some View {
         @Bindable var app = app
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 8) {
             Toggle("Bluetooth Lyrics", isOn: $app.bluetoothLyricsEnabled)
                 .font(.body.weight(.medium))
                 .accessibilityIdentifier("bluetooth-lyrics")
-            Text("During Bluetooth playback, the current lyric replaces the song title on the car display and Lock Screen. Some car displays may not refresh.")
-                .font(.footnote)
-                .foregroundStyle(TuneTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if app.bluetoothLyricsEnabled {
+                Divider()
+                LabeledContent("Lyrics Field") {
+                    Picker("Lyrics Field", selection: $app.bluetoothDisplay.usesTitle) {
+                        Text("Artist Field").tag(false)
+                        Text("Title Field").tag(true)
+                    }.labelsHidden()
+                }
+                LabeledContent("Long Lines") {
+                    Picker("Long Lines", selection: $app.bluetoothDisplay.length) {
+                        Text("About 10 characters").tag(AppState.BluetoothDisplay.Length.short)
+                        Text("About 14 characters").tag(AppState.BluetoothDisplay.Length.standard)
+                        Text("Full Line").tag(AppState.BluetoothDisplay.Length.full)
+                    }.labelsHidden()
+                }
+                if let track = app.player.current { bluetoothTiming(for: track.id) }
+            }
         }
         .padding(14)
         .tuneCard()
+    }
+
+    @ViewBuilder private func bluetoothTiming(for id: UUID) -> some View {
+        let delay = Binding<BluetoothLyricsDelay>(
+            get: { app.bluetoothDisplay.delays[id] ?? .original },
+            set: { app.bluetoothDisplay.delays[id] = $0 == .original ? nil : $0 }
+        )
+        let manual = Binding<Int>(
+            get: {
+                if case .milliseconds(let value) = delay.wrappedValue { return value }
+                return 500
+            },
+            set: { delay.wrappedValue = .milliseconds($0) }
+        )
+        LabeledContent("Timing for This Song") {
+            Picker("Timing for This Song", selection: delay) {
+                Text("Original Timing").tag(BluetoothLyricsDelay.original)
+                Text("Automatic Compensation").tag(BluetoothLyricsDelay.automatic)
+                Text("Manual Delay").tag(BluetoothLyricsDelay.milliseconds(manual.wrappedValue))
+            }.labelsHidden()
+        }
+        if case .milliseconds = delay.wrappedValue {
+            Stepper(value: manual, in: 100...3000, step: 100) {
+                Text("Delay by \(manual.wrappedValue) ms").monospacedDigit()
+            }
+        }
     }
 
     private func link(_ list: PersonalList, name: LocalizedStringKey, symbol: String, count: Int) -> some View {

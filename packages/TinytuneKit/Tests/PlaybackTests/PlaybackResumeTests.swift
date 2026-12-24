@@ -950,19 +950,22 @@ final class PlaybackResumeTests: XCTestCase {
     }
 
     @MainActor
-    func testBluetoothLyricsFollowPlaybackAndRestoreTheSystemTitle() async throws {
+    func testBluetoothLyricsUseTheArtistFieldAndRestoreMetadata() async throws {
         let store = try tempStore()
         let audio = try fixture(store, "bluetooth-lyrics")
-        let songs = try [track("Original"), track("Plain text")]
-        @MainActor final class Route { var bluetooth = true }
+        let songs = try [track("Original", album: "Album", artist: "Singer"), track("Plain text")]
+        @MainActor final class Route { var latency: Double? = 0.3 }
         let route = Route()
-        let player = Player(snapshotStore: store, usesBluetoothAudio: { route.bluetooth })
+        let player = Player(snapshotStore: store, bluetoothOutputLatency: { route.latency })
         player.volume = 0
         player.configure { _ in PlayableResource(url: audio, retaining: audio) }
         player.connectSystemControls()
         defer { player.removeTracks(Set(songs.map(\.id))) }
         func title() -> String? {
             MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String
+        }
+        func artist() -> String? {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] as? String
         }
         let lyrics = LyricsDocument.parse("[00:00]First line\n[00:00]Translation\n[00:01]Next line\n[00:03]\n[00:06]Second line")
         var requests: [UUID] = []
@@ -976,37 +979,113 @@ final class PlaybackResumeTests: XCTestCase {
         player.playAll(songs)
         try await wait { player.phase == .playing && player.seekingAvailable }
         XCTAssertEqual(title(), "Original")
-        route.bluetooth = false
+        XCTAssertEqual(artist(), "Singer")
+        route.latency = nil
         configure(true)
         XCTAssertEqual(title(), "Original")
+        XCTAssertEqual(artist(), "Singer")
         XCTAssertTrue(requests.isEmpty)
-        route.bluetooth = true
+        route.latency = 0
         player.refreshBluetoothOutput()
-        try await wait { title() == "First line" }
-        try await wait { title() == "Next line" }
+        try await wait { artist() == "First line" }
+        try await wait { artist() == "Next line" }
+        XCTAssertEqual(title(), "Original")
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyAlbumTitle] as? String, "Album")
         player.seek(4)
-        try await wait { title() == "Original" }
+        try await wait { artist() == "Singer" }
         player.seek(7)
-        try await wait { title() == "Second line" }
+        try await wait { artist() == "Second line" }
+        player.setBluetoothLyricsDisplay(usesTitle: true, delays: [:]) { [$0] }
+        XCTAssertEqual(title(), "Second line")
+        XCTAssertEqual(artist(), "Singer")
+        player.setBluetoothLyricsDisplay(usesTitle: false, delays: [songs[0].id: .milliseconds(2500)]) { [$0] }
+        XCTAssertEqual(title(), "Original")
+        XCTAssertEqual(artist(), "Singer")
+        XCTAssertGreaterThanOrEqual(player.position, 6.9)
+        player.setBluetoothLyricsDisplay(usesTitle: false, delays: [:]) { [$0] }
+        XCTAssertEqual(artist(), "Second line")
         XCTAssertEqual(requests, [songs[0].id])
         XCTAssertEqual(player.current?.metadata.title, "Original")
+        XCTAssertEqual(player.current?.metadata.artist, "Singer")
         player.pause()
-        XCTAssertEqual(title(), "Original")
+        XCTAssertEqual(artist(), "Singer")
         player.resume()
-        try await wait { title() == "Second line" }
-        route.bluetooth = false
+        try await wait { artist() == "Second line" }
+        route.latency = nil
         player.refreshBluetoothOutput()
-        XCTAssertEqual(title(), "Original")
-        route.bluetooth = true
+        XCTAssertEqual(artist(), "Singer")
+        route.latency = 0.3
         player.refreshBluetoothOutput()
-        try await wait { title() == "Second line" }
+        try await wait { artist() == "Second line" }
         configure(false)
-        XCTAssertEqual(title(), "Original")
+        XCTAssertEqual(artist(), "Singer")
         configure(true)
-        try await wait { title() == "Second line" }
+        try await wait { artist() == "Second line" }
         player.next()
         try await wait { player.phase == .playing && requests.last == songs[1].id }
         XCTAssertEqual(title(), "Plain text")
+        XCTAssertNil(artist())
+    }
+
+    @MainActor
+    func testBluetoothDelayIsPerSongAndNeverAddsManualAndAutomaticOffsets() async throws {
+        let first = try track("First")
+        let second = try track("Second")
+        let document = LyricsDocument.parse("[offset:100]\n[00:00.10]Start\n[00:02.10]Next\n[00:04.10]")
+        let lyrics = BluetoothLyrics { _ in document }
+        var loads = 0
+        func update(_ song: Track, latency: Double) {
+            lyrics.update(track: song, outputLatency: latency) { loads += 1 }
+        }
+        lyrics.setDisplay(usesTitle: false, delays: [first.id: .automatic]) { [$0] }
+        update(first, latency: 0.5)
+        try await wait { loads == 1 }
+        XCTAssertNil(lyrics.line(at: 0.49))
+        XCTAssertEqual(lyrics.line(at: 0.5), "Start")
+        XCTAssertEqual(lyrics.line(at: 2.49), "Start")
+        XCTAssertEqual(lyrics.line(at: 2.5), "Next")
+        XCTAssertNil(lyrics.line(at: 4.5))
+        update(first, latency: 0.8)
+        XCTAssertEqual(lyrics.line(at: 2.6), "Start")
+        update(first, latency: .nan)
+        XCTAssertEqual(lyrics.line(at: 2), "Next")
+        lyrics.setDisplay(usesTitle: false, delays: [first.id: .milliseconds(300)]) { [$0] }
+        update(first, latency: 0.8)
+        XCTAssertEqual(lyrics.line(at: 2.2), "Start")
+        XCTAssertEqual(lyrics.line(at: 2.4), "Next")
+        XCTAssertEqual(loads, 1)
+        update(second, latency: 0.8)
+        try await wait { loads == 2 }
+        XCTAssertEqual(lyrics.line(at: 0), "Start")
+        XCTAssertEqual(lyrics.line(at: 2), "Next")
+        XCTAssertEqual(document.cues.map(\.milliseconds), [0, 2000, 4000])
+    }
+
+    @MainActor
+    func testBluetoothSegmentsStayInTheirCueAcrossSeeksAndGaps() async throws {
+        let song = try track("Segments")
+        let lyrics = BluetoothLyrics { _ in
+            .parse("[00:01]A B\n[00:01]Translation\n[00:05]\n[00:07]C D\n[00:08]E F")
+        }
+        var splits = 0
+        lyrics.setDisplay(usesTitle: false, delays: [:]) { line in
+            splits += 1
+            return line.components(separatedBy: " ")
+        }
+        lyrics.update(track: song) {}
+        try await wait { lyrics.hasTimedLyrics }
+        XCTAssertNil(lyrics.line(at: 0))
+        XCTAssertEqual(lyrics.line(at: 1), "A")
+        XCTAssertEqual(lyrics.line(at: 3), "B")
+        XCTAssertEqual(lyrics.line(at: 2), "A")
+        XCTAssertEqual(splits, 1)
+        XCTAssertNil(lyrics.line(at: 5))
+        XCTAssertEqual(lyrics.line(at: 7.5), "C D")
+        XCTAssertEqual(lyrics.line(at: 8, duration: 12), "E")
+        XCTAssertEqual(lyrics.line(at: 10, duration: 12), "F")
+        XCTAssertEqual(lyrics.line(at: 12, duration: 60), "F")
+        lyrics.setDisplay(usesTitle: false, delays: [:]) { [$0] }
+        XCTAssertEqual(lyrics.line(at: 10, duration: 12), "E F")
     }
 
     @MainActor
@@ -1442,9 +1521,9 @@ final class PlaybackResumeTests: XCTestCase {
         XCTAssertTrue(finished(), "Playback did not settle before the deadline")
     }
 
-    private func track(_ title: String, duration: Double = 20, album: String? = nil) throws -> Track {
+    private func track(_ title: String, duration: Double = 20, album: String? = nil, artist: String? = nil) throws -> Track {
         .init(rootID: UUID(), path: try XCTUnwrap(RelativeAudioPath("\(title).wav")),
-              metadata: .init(title: title, artist: nil, albumArtist: nil, album: album), duration: duration)
+              metadata: .init(title: title, artist: artist, albumArtist: nil, album: album), duration: duration)
     }
 
     private func tempStore() throws -> PlaybackSnapshotStore {

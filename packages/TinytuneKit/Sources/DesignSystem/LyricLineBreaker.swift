@@ -8,7 +8,7 @@ import UIKit
 
 /// Presentation only. Use the highlighted font even for neighbouring cues so
 /// moving the highlight never changes the words on either side of a break.
-final class LyricLineBreaker {
+public final class LyricLineBreaker {
     private var cache: [String: String] = [:]
     private let width: CGFloat
     private let attributes: [NSAttributedString.Key: Any]
@@ -20,6 +20,14 @@ final class LyricLineBreaker {
         #else
         attributes = [.font: UIFont.systemFont(ofSize: size, weight: .semibold)]
         #endif
+    }
+
+    /// Bluetooth metadata has no layout metrics. Estimate the available space in full-width characters.
+    public static func segments(_ text: String, columns: Int) -> [String] {
+        guard columns > 0 else { return [text] }
+        let size: CGFloat = 16
+        let breaker = LyricLineBreaker(width: CGFloat(columns) * size + 2, size: size)
+        return breaker.wrap(text).split(separator: "\n").map(String.init)
     }
 
     func format(_ source: String) -> String {
