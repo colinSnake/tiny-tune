@@ -394,10 +394,18 @@ export async function createServer(options: ServerOptions = {}) {
     const timed = (video || track.acceptsTiming) && preview && !hiddenVariant ? timedCandidates(recording, candidates)
       .filter(candidate => video || matchesRecordingTags(candidate.synced, recording) && hasLyricCoverage(candidate.synced, track.duration)) : [];
     if (!timed.length) {
-      const rejectedTiming = video && preview && candidates.some(c => matchesLyricIdentity(recording, c) && candidateResult(c).status === 'timed');
+      const timingAlternatives = (video || track.acceptsTiming) && preview ? candidates
+        .filter(candidate => matchesLyricIdentity(recording, candidate) && candidateResult(candidate).status === 'timed')
+        .sort((a, b) => {
+          const distance = (duration: number | null) => track.duration === null || duration === null ? Infinity : Math.abs(track.duration - duration);
+          return distance(a.duration) - distance(b.duration);
+        }).slice(0, 5).map(candidate => ({ id: candidate.id, title: candidate.title, artist: candidate.artist, album: candidate.album,
+          duration: candidate.duration, durationDifferenceSeconds: candidate.duration !== null && track.duration !== null
+            ? Math.round(candidate.duration - track.duration) : null })) : [];
+      const rejectedTiming = timingAlternatives.length > 0;
       const timingNote = hiddenVariant ? '投稿标有特殊版本，无法用普通版时码配套。'
-        : '歌词来源有时码，但时长或时间轴与这段录音不符。';
-      return { track: recording, result, ...(rejectedTiming ? { timingNote } : {}) };
+        : '找到带时码的候选，但暂时无法确认与当前录音同版。候选版本和时长如下，供核对。';
+      return { track: recording, result, ...(rejectedTiming ? { timingNote, timingAlternatives } : {}) };
     }
     const timingKey = randomUUID();
     recordingTiming.set(timingKey, { recording: recordingKey(track), candidates: timed, expires: Date.now() + 30 * 60_000 });

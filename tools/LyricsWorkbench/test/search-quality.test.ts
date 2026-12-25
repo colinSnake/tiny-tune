@@ -166,6 +166,37 @@ test('timing approval follows the corrected title and CID and writes exactly the
   assert.equal(queries, 1);
 });
 
+test('爱与诚 keeps its plain lyric when only a different-length timed release is found', async t => {
+  const bvid = 'BV1bbbbbbbbb';
+  const videos = new BilibiliDiscovery({ spacing: 0, request: async () => Response.json({ code: 0, data: {
+    bvid, title: '待确认标题', state: 0, rights: { download: 0 }, pages: [{ page: 1, cid: 1, part: '原始标题', duration: 222 }],
+  } }) });
+  const app = await createServer({ bilibiliVideos: videos, localLyricSearch: async query => {
+    assert.equal(query, '爱与诚 古巨基');
+    return [
+      { id: 16574109, title: '愛與誠', artist: '古巨基', duration: 222, album: '最终幻想', instrumental: false,
+        synced: '', plain: '测试文本第一句\n测试文本第二句' },
+      { id: 16574110, title: '愛與誠', artist: '古巨基', duration: 252, album: '另一发行', instrumental: false,
+        synced: '[00:05]测试文本第一句\n[04:00]测试文本第二句', plain: '测试文本第一句\n测试文本第二句' },
+    ];
+  } });
+  t.after(() => app.close());
+
+  const response = await app.inject({ method: 'POST', url: `/api/songs/bilibili-video/${bvid}-1/lyrics`,
+    payload: { manualTitle: '爱与诚', manualArtist: '古巨基' } });
+  assert.equal(response.statusCode, 200, response.body);
+  const { result, timing, timingKey, timingNote, timingAlternatives } = response.json();
+  assert.equal(result.status, 'plain');
+  assert.equal(result.candidate.id, 16574109);
+  assert.equal(result.candidate.title, '愛與誠');
+  assert.equal(result.candidate.album, '最终幻想');
+  assert.equal(timing, undefined);
+  assert.equal(timingKey, undefined);
+  assert.equal(timingNote, '找到带时码的候选，但暂时无法确认与当前录音同版。候选版本和时长如下，供核对。');
+  assert.deepEqual(timingAlternatives, [{ id: 16574110, title: '愛與誠', artist: '古巨基', album: '另一发行', duration: 252,
+    durationDifferenceSeconds: 30 }]);
+});
+
 test('a complete low bitrate MP3 cannot pass by carrying a large ID3 tag', async () => {
   const frame = Buffer.alloc(313);
   frame.set([0xff, 0xfb, 0x70, 0x64]);

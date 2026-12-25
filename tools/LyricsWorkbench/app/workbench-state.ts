@@ -4,7 +4,7 @@ import { candidateResult } from '../src/match';
 import type { LocalLibrarySearch, LocalLyricsLookup, LocalTrack, TimingLookup } from '../src/local-library-types';
 import { songProviderLabels, songProviders, recordingVariant, songVariant, type SongAvailability, type SongCatalogStatus, type SongDetail, type SongProvider, type SongSummary } from '../src/song-types';
 import type { VideoMetadataOverride } from '../src/video-lyrics';
-import type { Artist, ItemState, Track, TrackPage } from '../src/types';
+import type { Artist, ItemState, TimingCandidateSummary, Track, TrackPage } from '../src/types';
 import { localSearchTerms, workspaceRows, type WorkspaceRow } from '../src/workbench';
 import { checked, failure, SongSearchRequest, type SourceResult } from './song-requests';
 import { songDetailPath, songKey, songWithManualMetadata, trackPath } from './song-downloads';
@@ -16,7 +16,8 @@ export async function jsonRequest<T>(url: string, signal?: AbortSignal, body?: u
     ...(body !== undefined ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}) }));
   return response.json() as Promise<T>;
 }
-export type WorkbenchDetail = { key: string; track: Track; result: ItemState; local?: LocalTrack; song?: SongDetail; timing?: TimingLookup; timingKey?: string; timingNote?: string; edits?: VideoMetadataOverride; findingTiming?: boolean };
+export type WorkbenchDetail = { key: string; track: Track; result: ItemState; local?: LocalTrack; song?: SongDetail; timing?: TimingLookup; timingKey?: string;
+  timingNote?: string; timingAlternatives?: TimingCandidateSummary[]; edits?: VideoMetadataOverride; findingTiming?: boolean };
 export function rowTrack(row: WorkspaceRow): Track {
   return row.kind === 'song' ? { ...row.track, duration: row.track.duration || null, albums: row.track.album ? [row.track.album] : [] } : row.track;
 }
@@ -34,7 +35,7 @@ export async function refreshLyrics(detail: WorkbenchDetail, signal: AbortSignal
   searchTiming = false, onReady?: (detail: WorkbenchDetail) => void): Promise<WorkbenchDetail> {
   const { song, local } = detail;
   if (song) {
-    const base = { ...detail, timing: undefined, timingKey: undefined, timingNote: undefined, findingTiming: false };
+    const base = { ...detail, timing: undefined, timingKey: undefined, timingNote: undefined, timingAlternatives: undefined, findingTiming: false };
     let attached: ItemState | undefined;
     if (song.lyrics && (source !== 'lrclib' || song.provider === 'lrclib')) {
       attached = candidateResult({ id: Number(song.id) || -1, title: song.title,
@@ -45,15 +46,18 @@ export async function refreshLyrics(detail: WorkbenchDetail, signal: AbortSignal
     if (source === 'recording' || !song.title || !song.artist || song.videoTitleUncertain) return { ...base, result: attached ?? { status: 'missing' } };
     onReady?.({ ...base, result: attached ?? { status: 'running' }, findingTiming: !!attached });
     try {
-      const response = await jsonRequest<{ result: ItemState; timing?: TimingLookup; timingKey?: string; timingNote?: string }>(`${trackPath(song)}/lyrics`, signal,
+      const response = await jsonRequest<{ result: ItemState; timing?: TimingLookup; timingKey?: string; timingNote?: string;
+        timingAlternatives?: TimingCandidateSummary[] }>(`${trackPath(song)}/lyrics`, signal,
         videoMetadataPayload(song, detail.edits));
       if (song.acceptsTiming && response.timingKey) {
         return { ...base, result: attached ?? { status: 'missing' }, timing: response.timing, timingKey: response.timingKey };
       }
       if (attached && response.result.status !== 'timed') {
-        return { ...base, result: attached, timing: response.result.status === 'review' ? response.result : undefined };
+        return { ...base, result: attached, timing: response.result.status === 'review' ? response.result : undefined,
+          timingNote: response.timingNote, timingAlternatives: response.timingAlternatives };
       }
-      return { ...base, result: response.result, timing: response.timing, timingKey: response.timingKey, timingNote: response.timingNote };
+      return { ...base, result: response.result, timing: response.timing, timingKey: response.timingKey, timingNote: response.timingNote,
+        timingAlternatives: response.timingAlternatives };
     } catch (error) {
       signal.throwIfAborted();
       const issue = { status: 'error' as const, message: failure(error).message };
@@ -284,7 +288,7 @@ export function useWorkbench() {
     const base = current ?? { key: row.key, track: rowTrack(row), result: { status: 'pending' as const },
       ...(row.kind === 'local' ? { local: row.track } : {}) };
     setDetail(localPlain ? { ...localPlain, timing: undefined, findingTiming: true }
-      : { ...base, result: { status: 'running' }, timing: undefined, timingKey: undefined, timingNote: undefined, findingTiming: false });
+      : { ...base, result: { status: 'running' }, timing: undefined, timingKey: undefined, timingNote: undefined, timingAlternatives: undefined, findingTiming: false });
     const refresh = current && (current.song || row.kind !== 'song');
     const searchTiming = row.kind === 'local' && lyricSource !== 'recording';
     const request = refresh

@@ -24,6 +24,12 @@ function versionLabel(candidate: LyricCandidate, duration: number | null) {
   return [time, formatTime(candidate.duration), candidate.album || candidate.title, candidate.artist, '#' + candidate.id].join(' · ');
 }
 
+function timingDifferenceLabel(seconds: number | null) {
+  if (seconds === null) return '录音时长未知';
+  if (Math.abs(seconds) <= 2) return '时长接近，时间轴未通过校验';
+  return `比录音${seconds > 0 ? '长' : '短'} ${formatTime(Math.abs(seconds))}`;
+}
+
 export default function Workbench() {
   const state = useWorkbench();
   const composing = useRef(false);
@@ -180,8 +186,14 @@ export default function Workbench() {
                 {lyricVersions.length > 0 && <label className="wb-version">匹配歌词<select aria-label="匹配歌词" value={(requiresLyricChoice ? candidateId : chosen?.candidate.id) ?? ''} onChange={event => chooseCandidate(Number(event.target.value))}>{(!chosen || requiresLyricChoice && candidateId === undefined) && <option value={''} disabled>{hasTimingReview ? '选择时码版本' : '选择歌词版本'}</option>}{lyricVersions.map((candidate: LyricCandidate) => <option key={candidate.id} value={candidate.id}>{versionLabel(candidate, detail.track.duration)}</option>)}</select></label>}
                 {(videoLyricReview || hasTimingReview) && candidateId === undefined && <p className="wb-hint" role="status">{hasTimingReview ? '已找到时码。选择版本核对歌词与录音，确认后可单首配套保存。' : '当前预览首个版本，可切换查看其他歌词。'}</p>}
                 {hasTimingReview && timedChoice && <p className="wb-hint" role="status">{approveTiming ? '请先核对开头、中段和结尾。确认同版后才会写入配套歌词。' : '时间轴仅供核对，批量保存和 MP3 下载不附带此歌词。'}</p>}
-                {(!hasTimingReview || candidateId !== undefined) && chosen?.mode === 'plain' && detail.song?.provider === 'bilibili-video' && state.lyricSource !== 'recording' && <p className="wb-hint" role="status">
-                  {detail.timingNote ?? (candidateHasTiming ? '尚未核对这段录音，歌词可单独保存。' : '此版本没有有效时码，不能保存为可联动歌词。')}</p>}
+                {chosen?.mode === 'plain' && detail.timingNote && <p className="wb-hint" role="status">{detail.timingNote}</p>}
+                {(!hasTimingReview || candidateId !== undefined) && chosen?.mode === 'plain' && !detail.timingNote && detail.song?.provider === 'bilibili-video' && state.lyricSource !== 'recording' && <p className="wb-hint" role="status">
+                  {candidateHasTiming ? '尚未核对这段录音，歌词可单独保存。' : '此版本没有有效时码，不能保存为可联动歌词。'}</p>}
+                {detail.timingAlternatives?.length ? <ul className="wb-timing-candidates" aria-label="未配套的时码候选">
+                  {detail.timingAlternatives.map(candidate => <li key={candidate.id}>
+                    {[candidate.title, candidate.album].filter(Boolean).join(' · ')} · {formatTime(candidate.duration)} · {timingDifferenceLabel(candidate.durationDifferenceSeconds)}
+                  </li>)}
+                </ul> : null}
                 {detail.song?.provider === 'lrclib' && chosen?.result.status === 'plain' && <p className="wb-hint" role="status">此歌词没有时码，不能保存为可联动歌词。</p>}
                 {chosen?.mode === 'plain' && detail.song?.provider !== 'bilibili-video' && <p className="wb-hint" role="status">未核对到这版音频的可用时码，仅供阅读。</p>}
                 {requiresLyricChoice && !videoLyricReview && !hasTimingReview && !upgradesPlain && candidateId === undefined && <p className="wb-lyric-note">请选择与录音相符的歌词版本后再保存。</p>}
