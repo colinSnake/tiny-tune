@@ -1,5 +1,7 @@
+import CoreGraphics
 import Domain
 import Foundation
+import ImageIO
 @testable import Library
 import XCTest
 
@@ -49,6 +51,19 @@ final class LibraryCacheCleanupTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: keptFile.path))
     }
 
+    func testRescanRepairsCorruptCachedThumbnail() throws {
+        let thumbnail = try pngData()
+        let key = try XCTUnwrap(ArtworkCache.writeThumbnail(thumbnail))
+        let cachedFile = try XCTUnwrap(ArtworkCache.url(for: key))
+        defer { try? FileManager.default.removeItem(at: cachedFile) }
+
+        try Data([0, 1, 2, 3]).write(to: cachedFile, options: .atomic)
+        XCTAssertEqual(ArtworkCache.writeThumbnail(thumbnail), key)
+
+        let source = try XCTUnwrap(CGImageSourceCreateWithURL(cachedFile as CFURL, nil))
+        XCTAssertNotNil(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    }
+
     func testCancelledSweepDoesNotRemoveArtworkOrLyrics() async throws {
         let directory = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -70,5 +85,19 @@ final class LibraryCacheCleanupTests: XCTestCase {
         let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
+    }
+
+    private func pngData() throws -> Data {
+        let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(red: .random(in: 0...1), green: .random(in: 0...1), blue: .random(in: 0...1), alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 2, height: 2))
+        let image = try XCTUnwrap(context.makeImage())
+        let output = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(output, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return output as Data
     }
 }

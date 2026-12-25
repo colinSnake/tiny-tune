@@ -99,6 +99,23 @@ struct BrowsingCardBackground: ViewModifier {
     }
 }
 
+enum ArtworkImageLoader {
+    private static let retryDelays: [Duration] = [.milliseconds(100), .milliseconds(250), .milliseconds(500)]
+
+    static func load(at url: URL) async -> CGImage? {
+        for attempt in 0...retryDelays.count {
+            guard !Task.isCancelled else { return nil }
+            let image = await Task.detached(priority: .utility) {
+                CGImageSourceCreateWithURL(url as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
+            }.value
+            if let image { return image }
+            guard attempt < retryDelays.count else { break }
+            do { try await Task.sleep(for: retryDelays[attempt]) } catch { return nil }
+        }
+        return nil
+    }
+}
+
 public struct ArtworkTile: View {
     fileprivate enum Placeholder { case foldedRecord, photo }
 
@@ -144,9 +161,7 @@ public struct ArtworkTile: View {
         .task(id: artwork) {
             localArtwork = nil
             guard let artwork else { return }
-            let image = await Task.detached(priority: .utility) {
-                CGImageSourceCreateWithURL(artwork as CFURL, nil).flatMap { CGImageSourceCreateImageAtIndex($0, 0, nil) }
-            }.value
+            let image = await ArtworkImageLoader.load(at: artwork)
             if !Task.isCancelled { localArtwork = image }
         }
     }

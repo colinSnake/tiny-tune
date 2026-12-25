@@ -17,6 +17,8 @@ final class SystemPlaybackArtwork {
     private var artwork: MPMediaItemArtwork?
     private var loading: Task<Void, Never>?
 
+    private nonisolated static let retryDelays: [Duration] = [.milliseconds(100), .milliseconds(250), .milliseconds(500)]
+
     init(fallback: @escaping @MainActor () -> CGImage?) { self.fallback = fallback }
 
     var value: MPMediaItemArtwork? { artwork ?? placeholder }
@@ -29,8 +31,7 @@ final class SystemPlaybackArtwork {
         artwork = nil
         guard let url, url.isFileURL else { return }
         loading = Task { [weak self] in
-            guard !Task.isCancelled else { return }
-            let image = await Task.detached(priority: .utility) { Self.readThumbnail(url) }.value
+            let image = await Self.loadThumbnail(url)
             guard let self, !Task.isCancelled else { return }
             loading = nil
             guard let image else { return }
@@ -43,6 +44,17 @@ final class SystemPlaybackArtwork {
         guard url != nil, artwork == nil, loading == nil else { return false }
         url = nil
         return true
+    }
+
+    private nonisolated static func loadThumbnail(_ url: URL) async -> CGImage? {
+        for attempt in 0...retryDelays.count {
+            guard !Task.isCancelled else { return nil }
+            let image = await Task.detached(priority: .utility) { readThumbnail(url) }.value
+            if let image { return image }
+            guard attempt < retryDelays.count else { break }
+            do { try await Task.sleep(for: retryDelays[attempt]) } catch { return nil }
+        }
+        return nil
     }
 
     private nonisolated static func readThumbnail(_ url: URL) -> CGImage? {

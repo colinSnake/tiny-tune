@@ -496,7 +496,7 @@ public enum ArtworkCache {
         guard data.count <= 16 * 1024 * 1024 else { return nil }
         let key = FolderAccess.digest(data)
         guard let file = url(for: key) else { return nil }
-        if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) { return key }
+        if isReadableThumbnail(at: file) { return key }
         guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
               let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                 kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -512,5 +512,11 @@ public enum ArtworkCache {
             try (output as Data).write(to: file, options: .atomic)
             return key
         } catch { return nil }
+    }
+
+    private static func isReadableThumbnail(at file: URL) -> Bool {
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              CGImageSourceGetCount(source) > 0 else { return false }
+        return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil
     }
 }
