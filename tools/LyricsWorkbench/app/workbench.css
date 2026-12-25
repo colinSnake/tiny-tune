@@ -281,7 +281,9 @@ body:has(.wb-shell) {
 .wb-cover-card { min-width:0; }
 .wb-cover-option { display:flex; width:100%; min-width:0; flex-direction:column; gap:5px; padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--ink); text-align:left; }
 .wb-cover-option img { display:block; width:100%; aspect-ratio:1; object-fit:cover; border-radius:5px; background:var(--wb-stage-mark); }
+.wb-cover-option:disabled { cursor:not-allowed; }
 .wb-cover-option > span { display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:9px; line-height:1.35; }
+.wb-cover-option > .wb-cover-missing { display:grid; place-items:center; aspect-ratio:1; border-radius:5px; background:var(--wb-stage-mark); color:var(--muted); text-align:center; }
 .wb-cover-option small { display:block; margin-top:2px; overflow:hidden; text-overflow:ellipsis; color:var(--muted); font-size:8px; }
 .wb-cover-none:hover,.wb-cover-option:hover,.wb-cover-none.selected,.wb-cover-option.selected { border-color:var(--accent); }
 .wb-cover-none.selected,.wb-cover-option.selected { background:var(--wb-stage-mark); color:var(--accent); }

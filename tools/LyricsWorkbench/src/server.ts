@@ -304,6 +304,17 @@ export async function createServer(options: ServerOptions = {}) {
     const provider = songProviders.find(candidate => candidate === value);
     return provider ? catalogs[provider] : false;
   };
+  app.get<{ Params: { releaseId: string } }>('/api/song-covers/:releaseId/image', async (request, reply) => {
+    const { releaseId } = request.params;
+    if (!isMbid(releaseId)) return badInput(reply, '无效的专辑封面记录。');
+    return withSongRequest(request, reply, 20_000, async signal => {
+      const cover = await defaultSources.coverArt(releaseId, signal);
+      reply.header('Content-Type', cover.mime);
+      reply.header('Cache-Control', 'public, max-age=86400');
+      reply.header('X-Content-Type-Options', 'nosniff');
+      return reply.send(cover.data);
+    });
+  });
   app.get<{ Querystring: { provider?: string; id?: string; title?: string; artist?: string; album?: string } }>('/api/song-covers', async (request, reply) => {
     const { provider, id, title, artist, album } = request.query;
     if (!provider || !id || !validId(provider, id)) return badInput(reply, '无效的歌曲封面查询。');

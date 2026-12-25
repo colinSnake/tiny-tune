@@ -34,7 +34,7 @@ export class RequestQueue {
     void next().finally(() => { this.busy = false; this.drain(); });
   }
 
-  json(request: (signal: AbortSignal) => Promise<Response>, signal?: AbortSignal, maxBytes?: number): Promise<unknown> {
+  json(request: (signal: AbortSignal) => Promise<Response>, signal?: AbortSignal, maxBytes?: number, allowJavaScript = false): Promise<unknown> {
     const execute = async () => {
       for (let attempt = 0; ; attempt++) {
         signal?.throwIfAborted();
@@ -59,7 +59,8 @@ export class RequestQueue {
             if (!attempt && base <= 10_000) continue;
             throw this.cooldown;
           }
-          if (!response.ok || !response.headers.get('content-type')?.includes('json')) {
+          const contentType = response.headers.get('content-type') ?? '';
+          if (!response.ok || !contentType.includes('json') && !(allowJavaScript && contentType.includes('javascript'))) {
             await response.body?.cancel();
             throw new UpstreamError(`数据源返回异常响应（HTTP ${response.status}）。`);
           }
@@ -110,6 +111,18 @@ const mbidPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const quote = (value: string) => value.replace(/[\\"]/g, '\\$&').slice(0, 120);
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
 
+function appleArtworkUrl(value: string) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password || url.port || !/^is\d+-ssl\.mzstatic\.com$/i.test(url.hostname) ||
+        !/\/\d+x\d+bb\.jpe?g$/i.test(url.pathname)) return;
+    url.pathname = url.pathname.replace(/\/\d+x\d+bb\.jpe?g$/i, '/600x600bb.jpg');
+    return url.href;
+  } catch { return; }
+}
+
+const coverAlbumKey = (value: string) => lyricNameKey(value).replace(/[\s\p{P}\p{S}]+/gu, '');
+
 function coverArchiveRedirect(value: string | null, releaseId: string) {
   if (!value) return;
   try {
@@ -135,20 +148,25 @@ function alternateTitle(title: string) {
 export class MusicSources {
   private mb: RequestQueue;
   private lrc: RequestQueue;
+  private apple: RequestQueue;
+  private appleCoverUrls = new Map<string, string>();
 
   constructor(private request: typeof fetch = fetch, spacing = 1000) {
     this.mb = new RequestQueue(spacing, 'start');
     this.lrc = new RequestQueue(spacing, 'end');
+    this.apple = new RequestQueue(spacing, 'start');
   }
 
-  private query(source: 'catalog' | 'lyrics', path: string, params: Record<string, string>, signal?: AbortSignal, maxBytes?: number) {
-    const url = new URL(path, source === 'catalog' ? 'https://musicbrainz.org' : 'https://lrclib.net');
+  private query(source: 'catalog' | 'lyrics' | 'apple', path: string, params: Record<string, string>, signal?: AbortSignal, maxBytes?: number) {
+    const base = source === 'catalog' ? 'https://musicbrainz.org' : source === 'lyrics' ? 'https://lrclib.net' : 'https://itunes.apple.com';
+    const url = new URL(path, base);
     url.search = new URLSearchParams(params).toString();
     const headers: Record<string, string> = { 'User-Agent': agent, Accept: 'application/json' };
     const key = source === 'lyrics' ? process.env.LRCLIB_API_KEY : undefined;
     if (key) headers['Lrclib-Api-Key'] = key;
-    return (source === 'catalog' ? this.mb : this.lrc).json(abort =>
-      this.request(url, { signal: abort, headers, redirect: 'error', cache: 'no-store' }), signal, maxBytes);
+    const queue = source === 'catalog' ? this.mb : source === 'lyrics' ? this.lrc : this.apple;
+    return queue.json(abort =>
+      this.request(url, { signal: abort, headers, redirect: 'error', cache: 'no-store' }), signal, maxBytes, source === 'apple');
   }
 
   async artists(name: string, signal?: AbortSignal): Promise<Artist[]> {
@@ -234,7 +252,7 @@ export class MusicSources {
         const date = string(release.date, 32).trim();
         if (!mbidPattern.test(releaseId) || !releaseTitle || !recordingTitle || !recordingArtist) continue;
         const candidate: SongCoverCandidate = { releaseId, title: releaseTitle, artist: recordingArtist,
-          ...(date ? { date } : {}), imageUrl: `https://coverartarchive.org/release/${releaseId}/front-250`,
+          ...(date ? { date } : {}), imageUrl: `/api/song-covers/${releaseId}/image`,
           sourceUrl: `https://musicbrainz.org/release/${releaseId}` };
         const rank = Number(normalize(recordingTitle) === requestedTitle) * 4 + Number(normalize(recordingArtist) === requestedArtist) * 2 +
           Number(!!requestedAlbum && normalize(releaseTitle) === requestedAlbum);
@@ -244,7 +262,8 @@ export class MusicSources {
     const ordered = [...releases.values()].sort((a, b) => b.rank - a.rank).slice(0, 10);
     const checks = await Promise.allSettled(ordered.map(async ({ candidate }) => {
       signal?.throwIfAborted();
-      const response = await this.request(candidate.imageUrl, { signal, redirect: 'manual', cache: 'no-store',
+      const previewUrl = `https://coverartarchive.org/release/${candidate.releaseId}/front-250`;
+      const response = await this.request(previewUrl, { signal, redirect: 'manual', cache: 'no-store',
         headers: { 'User-Agent': agent, Accept: 'image/jpeg, image/png' } });
       if (response.status === 404) { await response.body?.cancel(); return undefined; }
       if (response.status === 429 || response.status === 503) {
@@ -264,26 +283,81 @@ export class MusicSources {
       const error = checks.find(result => result.status === 'rejected') as PromiseRejectedResult | undefined;
       if (error) throw error.reason;
     }
-    return found.slice(0, 6);
+    const display = found.slice(0, 6);
+    try {
+      const data = object(await this.query('apple', '/search', {
+        term: `${title} ${artist}`, entity: 'song', limit: '200', country: 'HK',
+      }, signal, 1024 * 1024));
+      const artworkByAlbum = new Map<string, string>();
+      for (const row of Array.isArray(data.results) ? data.results.map(object) : []) {
+        if (lyricNameKey(string(row.trackName).trim()) !== lyricNameKey(title) ||
+            lyricNameKey(string(row.artistName).trim()) !== lyricNameKey(artist)) continue;
+        const albumTitle = coverAlbumKey(string(row.collectionName).trim());
+        const artworkUrl = appleArtworkUrl(string(row.artworkUrl100));
+        if (albumTitle && artworkUrl && !artworkByAlbum.has(albumTitle)) artworkByAlbum.set(albumTitle, artworkUrl);
+      }
+      for (const candidate of display) {
+        const albumTitle = coverAlbumKey(candidate.title);
+        let artworkUrl = artworkByAlbum.get(albumTitle);
+        if (!artworkUrl) {
+          try {
+            const albumData = object(await this.query('apple', '/search', {
+              term: `${candidate.title} ${artist}`, entity: 'album', limit: '50', country: 'HK',
+            }, signal, 512 * 1024));
+            for (const row of Array.isArray(albumData.results) ? albumData.results.map(object) : []) {
+              if (lyricNameKey(string(row.artistName).trim()) !== lyricNameKey(artist) ||
+                  coverAlbumKey(string(row.collectionName).trim()) !== albumTitle) continue;
+              artworkUrl = appleArtworkUrl(string(row.artworkUrl100));
+              if (artworkUrl) { artworkByAlbum.set(albumTitle, artworkUrl); break; }
+            }
+          } catch (error) {
+            signal?.throwIfAborted();
+            if (!(error instanceof UpstreamError)) throw error;
+          }
+        }
+        if (!artworkUrl) continue;
+        this.appleCoverUrls.set(candidate.releaseId, artworkUrl);
+        while (this.appleCoverUrls.size > 256) this.appleCoverUrls.delete(this.appleCoverUrls.keys().next().value!);
+      }
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof UpstreamError)) throw error;
+    }
+    return display;
+  }
+
+  private async readCover(response: Response, signal: AbortSignal): Promise<SongCover> {
+    const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
+    const bytes = await readBounded(response, 5 * 1024 * 1024, signal).catch(error => {
+      signal.throwIfAborted();
+      throw new UpstreamError(error instanceof BodyTooLarge ? '专辑封面超过大小上限。' : '无法读取专辑封面。');
+    });
+    if (mime === 'image/jpeg' && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { mime, data: bytes };
+    if (mime === 'image/png' && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { mime, data: bytes };
+    throw new UpstreamError('专辑封面不是有效的 JPEG 或 PNG 图片。');
   }
 
   async coverArt(releaseId: string, signal?: AbortSignal): Promise<SongCover> {
     if (!mbidPattern.test(releaseId)) throw new UpstreamError('无效的专辑封面记录。');
     const requestSignal = signal ?? new AbortController().signal;
+    const appleUrl = this.appleCoverUrls.get(releaseId);
+    if (appleUrl) {
+      try {
+        const response = await this.request(appleUrl, { signal: requestSignal, redirect: 'error', cache: 'no-store',
+          headers: { 'User-Agent': agent, Accept: 'image/jpeg, image/png' } });
+        if (!response.ok) { await response.body?.cancel(); throw new UpstreamError('Apple 暂时无法提供这张专辑封面。'); }
+        return await this.readCover(response, requestSignal);
+      } catch (error) {
+        requestSignal.throwIfAborted();
+      }
+    }
     let url = `https://coverartarchive.org/release/${releaseId}/front-1200`;
     for (let redirects = 0; redirects <= 3; redirects++) {
       requestSignal.throwIfAborted();
       const response = await this.request(url, { signal: requestSignal, redirect: 'manual', cache: 'no-store',
         headers: { 'User-Agent': agent, Accept: 'image/jpeg, image/png' } });
       if (response.status === 200) {
-        const mime = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
-        const bytes = await readBounded(response, 5 * 1024 * 1024, requestSignal).catch(error => {
-          requestSignal.throwIfAborted();
-          throw new UpstreamError(error instanceof BodyTooLarge ? '专辑封面超过大小上限。' : '无法读取专辑封面。');
-        });
-        if (mime === 'image/jpeg' && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return { mime, data: bytes };
-        if (mime === 'image/png' && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return { mime, data: bytes };
-        throw new UpstreamError('专辑封面不是有效的 JPEG 或 PNG 图片。');
+        return this.readCover(response, requestSignal);
       }
       if (response.status === 404) { await response.body?.cancel(); throw new UpstreamError('所选专辑没有可用封面。'); }
       if (response.status === 429 || response.status === 503) {

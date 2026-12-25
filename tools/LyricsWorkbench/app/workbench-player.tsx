@@ -56,6 +56,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
   const [timelineTailSpace, setTimelineTailSpace] = useState(0);
   const [videoOpen, setVideoOpen] = useState(false);
   const [coverAttempt, setCoverAttempt] = useState(0);
+  const [failedCoverIds, setFailedCoverIds] = useState<Set<string>>(() => new Set());
   const [coverLookup, setCoverLookup] = useState<{ status: 'loading' } | { status: 'ready'; covers: SongCoverCandidate[] } | { status: 'error'; message: string }>({ status: 'loading' });
   const text = lyricText(result);
   const parsed = useMemo(() => parseLrc(formatLyricText(text ?? '', lyricScript)), [text, lyricScript]);
@@ -82,6 +83,7 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
     if (!coverSearchEnabled || !song) return;
     const controller = new AbortController();
     const params = new URLSearchParams({ provider: song.provider, id: song.id, title: song.title, artist: song.artist, album: song.album });
+    setFailedCoverIds(new Set());
     setCoverLookup({ status: 'loading' });
     void fetch(`/api/song-covers?${params}`, { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(25_000)]) })
       .then(checked).then(response => response.json() as Promise<{ covers: SongCoverCandidate[] }>).then(data => {
@@ -197,8 +199,14 @@ export function WorkbenchPlayer({ detail, result, lyricScript = defaultLyricScri
                 onClick={() => onCoverChoice?.('')}>不使用封面</button>
               {coverLookup.covers.map(cover => <div className="wb-cover-card" key={cover.releaseId}>
                 <button type="button" className={`wb-cover-option${coverChoice === cover.releaseId ? ' selected' : ''}`} aria-pressed={coverChoice === cover.releaseId}
-                  aria-label={`选择《${cover.title}》的专辑封面`} onClick={() => onCoverChoice?.(cover.releaseId)}>
-                  <img src={cover.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                  aria-label={failedCoverIds.has(cover.releaseId) ? `《${cover.title}》的封面暂不可用` : `选择《${cover.title}》的专辑封面`}
+                  disabled={failedCoverIds.has(cover.releaseId)}
+                  onClick={() => onCoverChoice?.(cover.releaseId)}>
+                  {failedCoverIds.has(cover.releaseId) ? <span className="wb-cover-missing">封面暂不可用</span>
+                    : <img src={cover.imageUrl} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => {
+                      setFailedCoverIds(current => new Set(current).add(cover.releaseId));
+                      if (coverChoice === cover.releaseId) onCoverChoice?.('');
+                    }} />}
                   <span>{cover.title}<small>{[cover.artist, cover.date].filter(Boolean).join(' · ')}</small></span>
                 </button>
                 <a className="wb-cover-source" href={cover.sourceUrl} target="_blank" rel="noreferrer">发行记录</a>
