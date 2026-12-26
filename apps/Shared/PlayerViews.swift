@@ -1089,20 +1089,23 @@ struct LyricsPanel: View {
     }
 }
 
+enum LyricsContent {
+    case loading, missing, failed, loaded(ImportedLyricsStore.Resolved)
+}
+
 private struct TrackLyricsPanel: View {
-    private enum Content { case loading, missing, failed, loaded(ImportedLyricsStore.Resolved) }
     let app: AppState
     let track: Track
     let inline: Bool
     var previewPosition: Double?
     #if os(macOS)
+    @Environment(\.floatingLyricsStyle) private var floatingStyle
     @ScaledMetric(relativeTo: .subheadline) private var plainLyricSize = 19.0
     #else
     @ScaledMetric(relativeTo: .subheadline) private var plainLyricSize = 18.0
     #endif
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var content = Content.loading
-    @State private var loadRevision = 0
+    @State private var content = LyricsContent.loading
     @State private var follows = true
     @State private var isPicking = false
     @State private var processingFile = false
@@ -1122,16 +1125,23 @@ private struct TrackLyricsPanel: View {
 
     var body: some View {
         Group {
-            if inline { summary }
-            else { fullPanel }
+            #if os(macOS)
+            if let floatingStyle {
+                FloatingLyricsContent(content: content, track: track, player: app.player, style: floatingStyle)
+                    .accessibilityElement(children: .contain)
+            } else {
+                standardPanel
+            }
+            #else
+            standardPanel
+            #endif
         }
         .accessibilityIdentifier("lyrics-panel")
-        .task(id: loadRevision) { await load() }
+        .task(id: app.lyricsRevision) { await load() }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: Self.lyricTypes, onCompletion: selectLyricsFile)
         .sheet(item: $pendingImport) { candidate in
             LyricImportPreview(track: track, candidate: candidate, replacesExisting: isImported) {
                 try await app.saveLyrics(candidate, for: track)
-                refresh()
             }
         }
         .confirmationDialog("Remove Imported Lyrics?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
@@ -1145,6 +1155,11 @@ private struct TrackLyricsPanel: View {
         } message: {
             if let operationError { Text(operationError) }
         }
+    }
+
+    @ViewBuilder private var standardPanel: some View {
+        if inline { summary }
+        else { fullPanel }
     }
 
     // Some file providers identify .lrc as plain text. Validate the extension again on read.
@@ -1218,21 +1233,18 @@ private struct TrackLyricsPanel: View {
     }
 
     private func load() async {
+        guard !Task.isCancelled, app.player.current == track else { return }
+        follows = true
+        content = .loading
         do {
             let document = try await app.lyrics(for: track)
             try Task.checkCancellation()
             guard app.player.current == track else { return }
-            content = document.map(Content.loaded) ?? .missing
+            content = document.map(LyricsContent.loaded) ?? .missing
         } catch {
             guard !Task.isCancelled, app.player.current == track else { return }
             content = .failed
         }
-    }
-
-    private func refresh() {
-        follows = true
-        content = .loading
-        loadRevision += 1
     }
 
     private func missingStatus(compact: Bool) -> some View {
@@ -1263,7 +1275,7 @@ private struct TrackLyricsPanel: View {
     }
 
     private var retryButton: some View {
-        Button(action: refresh) { actionLabel("Reload Lyrics", symbol: "arrow.clockwise") }
+        Button(action: app.reloadLyrics) { actionLabel("Reload Lyrics", symbol: "arrow.clockwise") }
             .buttonStyle(.bordered)
             .accessibilityIdentifier("reload-lyrics")
     }
@@ -1379,7 +1391,6 @@ private struct TrackLyricsPanel: View {
         Task {
             do {
                 try await app.removeImportedLyrics(for: track)
-                refresh()
             } catch {
                 guard app.player.current?.id == track.id else { return }
                 operationError = "Could not remove the imported copy."

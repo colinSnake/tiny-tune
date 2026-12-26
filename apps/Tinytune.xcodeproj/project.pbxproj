@@ -36,6 +36,7 @@
 		BF1BD49797A06833815B9D52 /* SourceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27F43C25D759528DF0311D9 /* SourceViews.swift */; };
 		C0E0CDF8801B37FC0386A082 /* Library in Frameworks */ = {isa = PBXBuildFile; productRef = 4C1DF49A020EB15C11280238 /* Library */; };
 		DAE14230AAE16EB4EC7DCC1E /* TinytuneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C578EAD4CA4E643C697277 /* TinytuneApp.swift */; };
+		D238CE9B4B2DD67D0963A917 /* FloatingLyricsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F10346A954CA54A5F4E752A /* FloatingLyricsWindow.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +56,7 @@
 		C14BABEFE8E1F57E36C74613 /* PlayerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerViews.swift; sourceTree = "<group>"; };
 		810B8695CA9041CF8C7F91A3 /* ListeningViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningViews.swift; sourceTree = "<group>"; };
 		FA4EE3AD012E78D25348317C /* CatalogViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogViews.swift; sourceTree = "<group>"; };
+		5F10346A954CA54A5F4E752A /* FloatingLyricsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingLyricsWindow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -95,6 +97,7 @@
 		347EAD6348E936507920C15D /* macOS */ = {
 			isa = PBXGroup;
 			children = (
+				5F10346A954CA54A5F4E752A /* FloatingLyricsWindow.swift */,
 				5A9425F45FD5D8984C34E316 /* Tinytune.entitlements */,
 			);
 			path = macOS;
@@ -246,6 +249,7 @@
 			files = (
 				013585F79C97D6E65F640538 /* AppState.swift in Sources */,
 				2923DFC27C038B9D7DEFE2BC /* CatalogViews.swift in Sources */,
+				D238CE9B4B2DD67D0963A917 /* FloatingLyricsWindow.swift in Sources */,
 				0494C3E0859763A5DCE12199 /* LibraryIndex.swift in Sources */,
 				65E4DB64D0E38926A9F0CDE9 /* PlayerViews.swift in Sources */,
 				810B8695CA9041CF8C7F91A1 /* ListeningViews.swift in Sources */,

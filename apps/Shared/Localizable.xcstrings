@@ -43,6 +43,9 @@
     "%@ music folders" : {
 
     },
+    "%@ pt" : {
+
+    },
     "%@ removed songs" : {
 
     },
@@ -367,6 +370,9 @@
           }
         }
       }
+    },
+    "Aa" : {
+
     },
     "About 10 characters" : {
       "localizations" : {
@@ -952,6 +958,16 @@
         }
       }
     },
+    "Decrease Font Size" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "缩小字体"
+          }
+        }
+      }
+    },
     "Delay by %@ ms" : {
 
     },
@@ -1058,12 +1074,32 @@
         }
       }
     },
+    "Floating Lyrics" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "悬浮歌词"
+          }
+        }
+      }
+    },
     "Folder access could not be restored. Choose the original folder again in Music Sources." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法恢复文件夹访问。请在「来源」里重新授权原文件夹。"
+          }
+        }
+      }
+    },
+    "Font Size" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字体大小"
           }
         }
       }
@@ -1087,6 +1123,9 @@
           }
         }
       }
+    },
+    "HEX" : {
+
     },
     "Import" : {
       "localizations" : {
@@ -1155,6 +1194,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "导入音乐"
+          }
+        }
+      }
+    },
+    "Increase Font Size" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "放大字体"
           }
         }
       }
@@ -1280,12 +1329,42 @@
         }
       }
     },
+    "Lyrics Appearance" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌词外观"
+          }
+        }
+      }
+    },
+    "Lyrics Color" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "歌词颜色"
+          }
+        }
+      }
+    },
     "Lyrics Field" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "显示位置"
+          }
+        }
+      }
+    },
+    "Lyrics Font" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "字体"
           }
         }
       }
@@ -2125,6 +2204,16 @@
         }
       }
     },
+    "Reset Appearance" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "恢复默认外观"
+          }
+        }
+      }
+    },
     "Restore %@ songs" : {
 
     },
@@ -2298,6 +2387,16 @@
         }
       }
     },
+    "Show Next Line" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示下一句"
+          }
+        }
+      }
+    },
     "Shuffle" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2465,6 +2564,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "播完这首暂停"
+          }
+        }
+      }
+    },
+    "System Font" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "系统字体"
           }
         }
       }
@@ -2760,6 +2869,9 @@
           }
         }
       }
+    },
+    "上首软糖体" : {
+
     }
   },
   "version" : "1.0"

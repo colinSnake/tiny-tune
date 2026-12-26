@@ -100,6 +100,7 @@ final class AppState {
     @ObservationIgnored private var health: Task<Void, Never>?
     @ObservationIgnored private var library: LibraryStore?
     let importedLyrics: ImportedLyricsStore
+    private(set) var lyricsRevision = 0
 
     #if os(iOS)
     struct BluetoothDisplay: Codable {
@@ -607,6 +608,12 @@ final class AppState {
         }
     }
 
+    // All open lyric views display the current track, including the separate macOS window.
+    func reloadLyrics() {
+        lyricsRevision += 1
+        configureBluetoothLyrics()
+    }
+
     func lyrics(for track: Track) async throws -> ImportedLyricsStore.Resolved? {
         try await importedLyrics.resolve(for: track.id, bookmark: snapshot.sources.first { $0.id == track.rootID }?.bookmark,
                                          audioPath: track.path)
@@ -621,7 +628,7 @@ final class AppState {
         defer { mutatingLibrary = false; scheduleCacheCleanup() }
         await cleanup?.value
         try await importedLyrics.save(candidate, for: track.id)
-        configureBluetoothLyrics()
+        reloadLyrics()
     }
 
     func removeImportedLyrics(for track: Track) async throws {
@@ -629,7 +636,7 @@ final class AppState {
         mutatingLibrary = true
         defer { mutatingLibrary = false }
         try await importedLyrics.remove(for: track.id)
-        configureBluetoothLyrics()
+        reloadLyrics()
     }
 
     private static func message(for error: any Error) -> String {
@@ -660,8 +667,9 @@ extension AppState {
             if response == .OK, let url = panel.url { receiveSelection(.success(url)) }
             else { choosingFolder = false; selectionTarget = nil }
         }
-        // During a sheet transition the key window can still be the outgoing sheet.
-        let host = NSApp.keyWindow?.sheetParent ?? NSApp.mainWindow ?? NSApp.keyWindow
+        // The floating lyrics window or an outgoing sheet may be key when Command-O is pressed.
+        let host = NSApp.windows.first { $0.isVisible && $0.identifier?.rawValue == "library" }
+            ?? NSApp.keyWindow?.sheetParent ?? NSApp.mainWindow ?? NSApp.keyWindow
             ?? NSApp.windows.first { $0.isVisible && $0.canBecomeMain }
         if let host { panel.beginSheetModal(for: host, completionHandler: completion) }
         else { panel.begin(completionHandler: completion) }

@@ -21,6 +21,12 @@ enum AppLanguage {
 struct TinytuneApp: App {
     @State private var app = AppState()
 
+    init() {
+        #if os(macOS)
+        FloatingLyricsFont.registerBundledFont()
+        #endif
+    }
+
     var body: some Scene {
         #if os(macOS)
         Window(AppBrand.displayName, id: "library") {
@@ -46,6 +52,13 @@ struct TinytuneApp: App {
                 .keyboardShortcut("f", modifiers: .command)
             }
         }
+        Window("Floating Lyrics", id: "floating-lyrics") {
+            FloatingLyricsWindow(app: app)
+                .environment(\.locale, AppLanguage.locale)
+        }
+        .defaultSize(width: 687, height: 144)
+        .windowStyle(.hiddenTitleBar)
+        .keyboardShortcut("l", modifiers: [.command, .shift])
         Settings {
             TuneSettings().tint(TuneTheme.accent).environment(\.locale, AppLanguage.locale)
         }
@@ -344,6 +357,7 @@ extension NSWindow {
 
 private struct MacShell: View {
     let app: AppState
+    @Environment(\.openWindow) private var openWindow
     @State private var selection: MacLibrarySidebar.Item = .artists
     @State private var path: [Page] = []
     @State private var query = ""
@@ -433,8 +447,17 @@ private struct MacShell: View {
         .background(TuneTheme.canvas)
         .searchable(text: $query, placement: .toolbar, prompt: "Title, artist or album")
         .toolbar {
-            if !nowPlaying {
-                ToolbarItemGroup(placement: .primaryAction) {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button {
+                    openWindow(id: "floating-lyrics")
+                } label: {
+                    Label("Floating Lyrics", systemImage: "rectangle.on.rectangle")
+                }
+                .disabled(app.player.current == nil)
+                .help("Floating Lyrics")
+                .accessibilityIdentifier("open-floating-lyrics")
+
+                if !nowPlaying {
                     Button(action: showSources) {
                         Label {
                             Text("Music Sources")
