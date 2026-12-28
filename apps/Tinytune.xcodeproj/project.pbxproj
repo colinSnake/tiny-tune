@@ -36,6 +36,7 @@
 		BF1BD49797A06833815B9D52 /* SourceViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A27F43C25D759528DF0311D9 /* SourceViews.swift */; };
 		C0E0CDF8801B37FC0386A082 /* Library in Frameworks */ = {isa = PBXBuildFile; productRef = 4C1DF49A020EB15C11280238 /* Library */; };
 		DAE14230AAE16EB4EC7DCC1E /* TinytuneApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50C578EAD4CA4E643C697277 /* TinytuneApp.swift */; };
+		D6D82B04FD237BBF2E5CC5A1 /* 上首软糖体.ttf in Resources */ = {isa = PBXBuildFile; fileRef = F8AE8C7D117D4D559FC13D40 /* 上首软糖体.ttf */; };
 		D238CE9B4B2DD67D0963A917 /* FloatingLyricsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F10346A954CA54A5F4E752A /* FloatingLyricsWindow.swift */; };
 /* End PBXBuildFile section */
 
@@ -56,6 +57,7 @@
 		C14BABEFE8E1F57E36C74613 /* PlayerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlayerViews.swift; sourceTree = "<group>"; };
 		810B8695CA9041CF8C7F91A3 /* ListeningViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListeningViews.swift; sourceTree = "<group>"; };
 		FA4EE3AD012E78D25348317C /* CatalogViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogViews.swift; sourceTree = "<group>"; };
+		F8AE8C7D117D4D559FC13D40 /* 上首软糖体.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "上首软糖体.ttf"; sourceTree = "<group>"; };
 		5F10346A954CA54A5F4E752A /* FloatingLyricsWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FloatingLyricsWindow.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -127,6 +129,7 @@
 				62456A9EA32A48BCA597CE76 /* InfoPlist.xcstrings */,
 				910FDA0B0407B97E7596AFAC /* Localizable.xcstrings */,
 				BCDBB645BCB64740A5A25039 /* Assets.xcassets */,
+				F8AE8C7D117D4D559FC13D40 /* 上首软糖体.ttf */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -237,6 +240,7 @@
 				AE33F11D6F454C0BBD901BB0 /* InfoPlist.xcstrings in Resources */,
 				B11EAFA3B9909D4DC9213199 /* Localizable.xcstrings in Resources */,
 				4019DE3E5E814A38AFE5E34B /* Assets.xcassets in Resources */,
+				D6D82B04FD237BBF2E5CC5A1 /* 上首软糖体.ttf in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -21,7 +21,6 @@ struct FloatingLyricsDisplayStyle {
     let color: Color
     let fontName: String?
     let showsNext: Bool
-    let shadow: Color
 
     func font(size: CGFloat) -> Font {
         guard let fontName else { return .system(size: size, weight: .semibold) }
@@ -52,13 +51,10 @@ struct FloatingLyricsWindow: View {
     private var showsControls: Bool { justOpened || isHovered || showsAppearance || voiceOver }
 
     private var displayStyle: FloatingLyricsDisplayStyle {
-        let rgb = UInt32(colorHex, radix: 16) ?? 0x1DD7A0
-        let brightness = 0.299 * Double((rgb >> 16) & 255)
-            + 0.587 * Double((rgb >> 8) & 255) + 0.114 * Double(rgb & 255)
-        return FloatingLyricsDisplayStyle(
+        FloatingLyricsDisplayStyle(
             fontSize: fontSize, color: color(for: colorHex),
             fontName: fontChoice == FloatingLyricsFont.candyChoice ? FloatingLyricsFont.candyPostScriptName : nil,
-            showsNext: showsNext, shadow: brightness > 135 ? .black : .white)
+            showsNext: showsNext)
     }
 
     private func color(for hex: String) -> Color {
@@ -88,7 +84,6 @@ struct FloatingLyricsWindow: View {
             .font(style.font(size: min(style.fontSize, 22)))
             .multilineTextAlignment(.center)
             .foregroundStyle(style.color)
-            .shadow(color: style.shadow.opacity(0.72), radius: 1.5, y: 1)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
@@ -215,7 +210,6 @@ struct FloatingLyricsWindow: View {
             Text("Aa")
                 .font(displayStyle.font(size: min(fontSize, 36)))
                 .foregroundStyle(lyricsColor)
-                .shadow(color: displayStyle.shadow.opacity(0.7), radius: 1, y: 1)
                 .frame(maxWidth: .infinity, minHeight: 44)
                 .accessibilityHidden(true)
 
