@@ -63,6 +63,8 @@ public final class Player {
     @ObservationIgnored private let bluetoothOutputLatency: @MainActor () -> TimeInterval?
     @ObservationIgnored private var bluetoothLyrics: BluetoothLyrics?
     @ObservationIgnored private var publishedLyric: String?
+    @ObservationIgnored private var nowPlayingTrackID: UUID?
+    @ObservationIgnored private var nowPlayingMetadata: [String: Any] = [:]
     @ObservationIgnored private var opened: PlayableResource?
     @ObservationIgnored private var status: NSKeyValueObservation?
     @ObservationIgnored private var end: NSObjectProtocol?
@@ -700,7 +702,7 @@ public final class Player {
 
     private func tick() {
         samplePosition()
-        if bluetoothLyrics?.line(at: position, duration: duration) != publishedLyric { publishNowPlayingInfo() }
+        if bluetoothLyrics?.line(at: position, duration: duration) != publishedLyric { publishNowPlayingInfo(refreshArtwork: false) }
         if phase == .playing, lastCheckpoint.map({ $0.duration(to: .now) >= .seconds(5) }) ?? true {
             persistCheckpoint()
         }
@@ -741,37 +743,79 @@ public final class Player {
         publishNowPlayingInfo()
     }
 
-    private func publishNowPlayingInfo() {
+    private func publishNowPlayingInfo(refreshArtwork: Bool = true) {
         let latency = phase == .playing && bluetoothLyrics != nil ? bluetoothOutputLatency() : nil
         bluetoothLyrics?.update(track: latency == nil ? nil : current, outputLatency: latency ?? 0) { [weak self] in
-            self?.publishNowPlayingInfo()
+            self?.publishNowPlayingInfo(refreshArtwork: false)
         }
         observePosition(forLyrics: bluetoothLyrics?.hasTimedLyrics == true)
         publishedLyric = bluetoothLyrics?.line(at: position, duration: duration)
         let now = MPNowPlayingInfoCenter.default()
         guard let current, phase != .failed else {
             systemArtwork.update(url: nil) {}
+            nowPlayingTrackID = nil
+            nowPlayingMetadata = [:]
             now.nowPlayingInfo = nil
             #if os(macOS)
             now.playbackState = .stopped
             #endif
             return
         }
-        var info: [String: Any] = [MPMediaItemPropertyTitle: current.metadata.title,
-                                   MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-                                   MPNowPlayingInfoPropertyPlaybackRate: phase == .playing ? 1.0 : 0.0,
-                                   MPMediaItemPropertyPlaybackDuration: duration]
-        info[MPMediaItemPropertyArtist] = current.metadata.artist
-        if let publishedLyric {
-            let key = bluetoothLyrics?.usesTitle == true ? MPMediaItemPropertyTitle : MPMediaItemPropertyArtist
-            info[key] = publishedLyric
+
+        let changedTrack = nowPlayingTrackID != current.id
+        if changedTrack {
+            nowPlayingTrackID = current.id
+            // Bluetooth lyrics update display text but never change the media item's identity.
+            nowPlayingMetadata = [
+                MPNowPlayingInfoPropertyExternalContentIdentifier: current.id.uuidString,
+                MPMediaItemPropertyPersistentID: NSNumber(value: Self.persistentMediaID(current.id)),
+                MPNowPlayingInfoPropertyMediaType: NSNumber(value: MPNowPlayingInfoMediaType.audio.rawValue),
+            ]
         }
-        info[MPMediaItemPropertyAlbumTitle] = current.metadata.album
-        systemArtwork.update(url: artworkURL(current)) { [weak self] in self?.publishNowPlayingInfo() }
-        info[MPMediaItemPropertyArtwork] = systemArtwork.value
-        now.nowPlayingInfo = info
+
+        let lyricsUseTitle = bluetoothLyrics?.usesTitle == true
+        let title = (lyricsUseTitle ? publishedLyric : nil) ?? current.metadata.title
+        let artist = (!lyricsUseTitle ? publishedLyric : nil) ?? current.metadata.artist
+        if nowPlayingMetadata[MPMediaItemPropertyTitle] as? String != title {
+            nowPlayingMetadata[MPMediaItemPropertyTitle] = title
+        }
+        if nowPlayingMetadata[MPMediaItemPropertyArtist] as? String != artist {
+            nowPlayingMetadata[MPMediaItemPropertyArtist] = artist
+        }
+        if nowPlayingMetadata[MPMediaItemPropertyAlbumTitle] as? String != current.metadata.album {
+            nowPlayingMetadata[MPMediaItemPropertyAlbumTitle] = current.metadata.album
+        }
+        // The system estimates elapsed time from the playback rate. Publish the sampled time
+        // alongside each explicit state/lyric change, using the same active cover throughout.
+        nowPlayingMetadata[MPNowPlayingInfoPropertyElapsedPlaybackTime] = position
+        nowPlayingMetadata[MPNowPlayingInfoPropertyPlaybackRate] = phase == .playing ? 1.0 : 0.0
+        nowPlayingMetadata[MPMediaItemPropertyPlaybackDuration] = duration
+
+        // Resolve only on an actual state/metadata refresh or track change, not on every lyric.
+        // SystemPlaybackArtwork owns the single active decode/cache and validates async results.
+        if refreshArtwork || changedTrack {
+            systemArtwork.update(url: artworkURL(current)) { [weak self] in
+                self?.publishNowPlayingInfo(refreshArtwork: false)
+            }
+        }
+        let artwork = systemArtwork.value
+        if nowPlayingMetadata[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork !== artwork {
+            nowPlayingMetadata[MPMediaItemPropertyArtwork] = artwork
+        }
+        now.nowPlayingInfo = nowPlayingMetadata
         #if os(macOS)
         now.playbackState = phase == .playing ? .playing : .paused
         #endif
+    }
+
+    // MediaPlayer expects an unsigned 64-bit persistent ID. FNV-1a over the full
+    // UUID avoids randomized Swift hashing and remains stable across launches.
+    static func persistentMediaID(_ id: UUID) -> UInt64 {
+        let value = withUnsafeBytes(of: id.uuid) { bytes in
+            bytes.reduce(UInt64(14_695_981_039_346_656_037)) { hash, byte in
+                (hash ^ UInt64(byte)) &* 1_099_511_628_211
+            }
+        }
+        return value == 0 ? 1 : value
     }
 }

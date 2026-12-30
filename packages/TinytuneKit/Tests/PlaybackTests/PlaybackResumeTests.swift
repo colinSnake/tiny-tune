@@ -580,8 +580,8 @@ final class PlaybackResumeTests: XCTestCase {
     func testSystemArtworkFollowsRestoredTrackAndRefreshedMetadata() async throws {
         let store = try tempStore()
         let initial = try track("Artwork", album: "Local album")
-        func withArtwork(_ key: String?) -> Track {
-            .init(id: initial.id, rootID: initial.rootID, path: initial.path, metadata: initial.metadata,
+        func withArtwork(_ key: String?, metadata: TrackMetadata? = nil) -> Track {
+            .init(id: initial.id, rootID: initial.rootID, path: initial.path, metadata: metadata ?? initial.metadata,
                   duration: initial.duration, dateAdded: initial.dateAdded, artworkKey: key)
         }
         func image(side: Int) throws -> CGImage {
@@ -620,7 +620,22 @@ final class PlaybackResumeTests: XCTestCase {
         player.pause()
         XCTAssertTrue(artwork() === published, "Pausing reuses the loaded cover")
 
+        let persistent = Player.persistentMediaID(initial.id)
+        func assertIdentity() {
+            XCTAssertEqual(center.nowPlayingInfo?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String, initial.id.uuidString)
+            XCTAssertEqual((center.nowPlayingInfo?[MPMediaItemPropertyPersistentID] as? NSNumber)?.uint64Value, persistent)
+        }
+        assertIdentity()
+        let renamed = TrackMetadata(title: "Corrected", artist: "New artist", albumArtist: nil, album: nil)
+        player.refreshCatalogMetadata([withArtwork("original", metadata: renamed)])
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyTitle] as? String, "Corrected")
+        XCTAssertEqual(center.nowPlayingInfo?[MPMediaItemPropertyArtist] as? String, "New artist")
+        XCTAssertNil(center.nowPlayingInfo?[MPMediaItemPropertyAlbumTitle])
+        XCTAssertTrue(artwork() === published, "Same artwork survives a catalog metadata correction")
+        assertIdentity()
+
         player.refreshCatalogMetadata([withArtwork("missing")])
+        assertIdentity()
         XCTAssertEqual(artwork()?.bounds.width, 32, "A previous cover must not remain while the new cover loads")
         try writeImage("missing", side: 48)
         // A rescan can repair an evicted thumbnail without changing its metadata.
@@ -632,6 +647,7 @@ final class PlaybackResumeTests: XCTestCase {
         player.refreshCatalogMetadata([withArtwork("original")])
         player.refreshCatalogMetadata([withArtwork(nil)])
         XCTAssertEqual(artwork()?.bounds.width, 32)
+        assertIdentity()
         player.resume()
         XCTAssertEqual(player.phase, .failed)
         XCTAssertNil(center.nowPlayingInfo)
@@ -956,7 +972,21 @@ final class PlaybackResumeTests: XCTestCase {
         let songs = try [track("Original", album: "Album", artist: "Singer"), track("Plain text")]
         @MainActor final class Route { var latency: Double? = 0.3 }
         let route = Route()
-        let player = Player(snapshotStore: store, bluetoothOutputLatency: { route.latency })
+        let artworkCalls = ArtworkResolverProbe()
+        let cover = store.url.deletingLastPathComponent().appendingPathComponent("car-cover.png")
+        let context = try XCTUnwrap(CGContext(data: nil, width: 64, height: 64, bitsPerComponent: 8,
+                                              bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(red: 0.3, green: 0.5, blue: 0.8, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        let bitmap = try XCTUnwrap(context.makeImage())
+        let png = try XCTUnwrap(CGImageDestinationCreateWithURL(cover as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(png, bitmap, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(png))
+        let player = Player(snapshotStore: store, artworkURL: { track in
+            artworkCalls.record()
+            return track.id == songs[0].id ? cover : nil
+        }, bluetoothOutputLatency: { route.latency })
         player.volume = 0
         player.configure { _ in PlayableResource(url: audio, retaining: audio) }
         player.connectSystemControls()
@@ -966,6 +996,14 @@ final class PlaybackResumeTests: XCTestCase {
         }
         func artist() -> String? {
             MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] as? String
+        }
+        func artwork() -> MPMediaItemArtwork? {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork
+        }
+        func identity() -> (String?, UInt64?) {
+            let info = MPNowPlayingInfoCenter.default().nowPlayingInfo
+            return (info?[MPNowPlayingInfoPropertyExternalContentIdentifier] as? String,
+                    (info?[MPMediaItemPropertyPersistentID] as? NSNumber)?.uint64Value)
         }
         let lyrics = LyricsDocument.parse("[00:00]First line\n[00:00]Translation\n[00:01]Next line\n[00:03]\n[00:06]Second line")
         var requests: [UUID] = []
@@ -980,6 +1018,17 @@ final class PlaybackResumeTests: XCTestCase {
         try await wait { player.phase == .playing && player.seekingAvailable }
         XCTAssertEqual(title(), "Original")
         XCTAssertEqual(artist(), "Singer")
+        try await wait { artwork()?.bounds.width == 64 }
+        let initialArtwork = try XCTUnwrap(artwork())
+        let firstIdentity = identity()
+        XCTAssertEqual(firstIdentity.0, songs[0].id.uuidString)
+        XCTAssertEqual(firstIdentity.1, Player.persistentMediaID(songs[0].id))
+        XCTAssertNotEqual(firstIdentity.1, 0)
+        func assertSameTrack() {
+            XCTAssertTrue(artwork() === initialArtwork)
+            XCTAssertEqual(identity().0, firstIdentity.0)
+            XCTAssertEqual(identity().1, firstIdentity.1)
+        }
         route.latency = nil
         configure(true)
         XCTAssertEqual(title(), "Original")
@@ -988,7 +1037,11 @@ final class PlaybackResumeTests: XCTestCase {
         route.latency = 0
         player.refreshBluetoothOutput()
         try await wait { artist() == "First line" }
+        assertSameTrack()
+        let callsBeforeCue = artworkCalls.count
         try await wait { artist() == "Next line" }
+        assertSameTrack()
+        XCTAssertEqual(artworkCalls.count, callsBeforeCue, "Lyric-only updates must not resolve or reload artwork")
         XCTAssertEqual(title(), "Original")
         XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyAlbumTitle] as? String, "Album")
         player.seek(4)
@@ -998,6 +1051,7 @@ final class PlaybackResumeTests: XCTestCase {
         player.setBluetoothLyricsDisplay(usesTitle: true, delays: [:]) { [$0] }
         XCTAssertEqual(title(), "Second line")
         XCTAssertEqual(artist(), "Singer")
+        assertSameTrack()
         player.setBluetoothLyricsDisplay(usesTitle: false, delays: [songs[0].id: .milliseconds(2500)]) { [$0] }
         XCTAssertEqual(title(), "Original")
         XCTAssertEqual(artist(), "Singer")
@@ -1009,22 +1063,73 @@ final class PlaybackResumeTests: XCTestCase {
         XCTAssertEqual(player.current?.metadata.artist, "Singer")
         player.pause()
         XCTAssertEqual(artist(), "Singer")
+        assertSameTrack()
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
         player.resume()
         try await wait { artist() == "Second line" }
+        assertSameTrack()
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1)
         route.latency = nil
         player.refreshBluetoothOutput()
         XCTAssertEqual(artist(), "Singer")
+        assertSameTrack()
         route.latency = 0.3
         player.refreshBluetoothOutput()
         try await wait { artist() == "Second line" }
         configure(false)
         XCTAssertEqual(artist(), "Singer")
+        assertSameTrack()
         configure(true)
         try await wait { artist() == "Second line" }
         player.next()
         try await wait { player.phase == .playing && requests.last == songs[1].id }
         XCTAssertEqual(title(), "Plain text")
         XCTAssertNil(artist())
+        XCTAssertNil(artwork(), "Previous artwork cannot leak into the next song")
+        XCTAssertEqual(identity().0, songs[1].id.uuidString)
+        XCTAssertEqual(identity().1, Player.persistentMediaID(songs[1].id))
+        XCTAssertNotEqual(identity().1, firstIdentity.1)
+    }
+
+    @MainActor
+    func testNowPlayingPersistentIDIsStableForKnownUUID() throws {
+        let uuid = try XCTUnwrap(UUID(uuidString: "00112233-4455-6677-8899-AABBCCDDEEFF"))
+        let other = try XCTUnwrap(UUID(uuidString: "00112233-4455-6677-8899-AABBCCDDEEFE"))
+        XCTAssertEqual(Player.persistentMediaID(uuid), 0x52a39b8a741b3ef5)
+        XCTAssertNotEqual(Player.persistentMediaID(uuid), Player.persistentMediaID(other))
+    }
+
+    @MainActor
+    func testNowPlayingLyricPublishesOnlyActiveTrackWithLargeQueue() async throws {
+        let store = try tempStore()
+        let active = try track("Active", artist: "Singer")
+        let collection = [active] + (0..<4000).map { index in
+            Track(rootID: active.rootID, path: active.path, metadata: .init(title: "Other \(index)", artist: nil, albumArtist: nil, album: nil), duration: 20)
+        }
+        let audio = try fixture(store, "large-queue")
+        let artworkCalls = ArtworkResolverProbe()
+        let player = Player(snapshotStore: store, artworkURL: { _ in artworkCalls.record(); return nil },
+                            bluetoothOutputLatency: { 0 })
+        player.volume = 0
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        player.connectSystemControls()
+        var requested: [UUID] = []
+        player.configureBluetoothLyrics(enabled: true) { track in
+            requested.append(track.id)
+            return LyricsDocument.parse("[00:00]First\n[00:01]Next")
+        }
+        defer { player.removeTracks(Set(collection.map(\.id))) }
+        player.playAll(collection)
+        func artist() -> String? {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] as? String
+        }
+        try await wait { player.phase == .playing && player.seekingAvailable && artist() == "First" }
+        let count = artworkCalls.count
+        try await wait { artist() == "Next" }
+        XCTAssertEqual(artworkCalls.count, count)
+        XCTAssertEqual(requested, [active.id])
+        XCTAssertEqual(player.upcoming.count, 4000)
+        XCTAssertEqual(player.current?.id, active.id)
     }
 
     @MainActor
@@ -1658,4 +1763,13 @@ extension PlaybackResumeTests {
         XCTAssertFalse(try XCTUnwrap(store.load()).queue.ids.contains(songs[2].id))
     }
 
+}
+
+
+/// The artwork resolver is Sendable; count exactly which state changes consult it.
+private final class ArtworkResolverProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls = 0
+    func record() { lock.withLock { calls += 1 } }
+    var count: Int { lock.withLock { calls } }
 }
