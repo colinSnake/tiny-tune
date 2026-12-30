@@ -81,7 +81,7 @@ struct FloatingLyricsWindow: View {
                         .overlay { LyricsDragArea() }
                 }
             }
-            .font(style.font(size: min(style.fontSize, 22)))
+            .font(style.font(size: style.fontSize))
             .multilineTextAlignment(.center)
             .foregroundStyle(style.color)
             .padding(.horizontal, 16)
@@ -208,9 +208,9 @@ struct FloatingLyricsWindow: View {
             }
 
             Text("Aa")
-                .font(displayStyle.font(size: min(fontSize, 36)))
+                .font(displayStyle.font(size: fontSize))
                 .foregroundStyle(lyricsColor)
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 72)
                 .accessibilityHidden(true)
 
             Divider()
@@ -330,41 +330,41 @@ struct FloatingLyricsContent: View {
             .accessibilityIdentifier("floating-lyrics-status")
     }
 
-    private func timed(_ frame: FloatingLyricFrame) -> some View {
-        ViewThatFits(in: .vertical) {
-            verse(frame, size: style.fontSize)
-            verse(frame, size: style.fontSize * 0.8)
-            verse(frame, size: style.fontSize * 0.65)
-            // At a large font size, keep exceptionally long or multilingual cues readable.
-            TuneScrollView { verse(frame, size: max(14, style.fontSize * 0.5)) }
+    @ViewBuilder private func timed(_ frame: FloatingLyricFrame) -> some View {
+        if frame.current == nil && !frame.showsTitle && frame.next == nil {
+            Color.clear.overlay { LyricsDragArea() }
+        } else {
+            // Keep the chosen size even when a longer line wraps or has a translation.
+            ViewThatFits(in: .vertical) {
+                verse(frame)
+                TuneScrollView { verse(frame) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .id(frame.current)
+            .transition(.opacity)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: frame.current)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .id(frame.current)
-        .transition(.opacity)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: frame)
     }
 
-    private func verse(_ frame: FloatingLyricFrame, size: CGFloat) -> some View {
+    private func verse(_ frame: FloatingLyricFrame) -> some View {
         VStack(spacing: 4) {
             if let current = frame.current {
                 Text(current)
-                    .font(style.font(size: size))
                     .accessibilityIdentifier("floating-current-lyric")
-            } else {
+            } else if frame.showsTitle {
                 Label(track.metadata.title, systemImage: "music.note")
-                    .font(style.font(size: min(size, 30)))
-                    .lineLimit(1)
                     .accessibilityIdentifier("floating-track-title")
             }
             if let next = frame.next {
+                let standalone = frame.current == nil && !frame.showsTitle
                 Text(next)
-                    .font(style.font(size: max(12, (frame.current == nil ? min(size, 30) : size) * 0.72)))
+                    .font(style.font(size: standalone ? style.fontSize : max(12, style.fontSize * 0.72)))
                     .opacity(0.8)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                    .lineLimit(standalone ? nil : 1)
                     .accessibilityIdentifier("floating-next-lyric")
             }
         }
+        .font(style.font(size: style.fontSize))
         .frame(maxWidth: .infinity)
         .fixedSize(horizontal: false, vertical: true)
         // Keep the drag view inside the scroll view so wheel events reach it.

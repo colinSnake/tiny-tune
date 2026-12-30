@@ -446,6 +446,7 @@ private struct MacShell: View {
                 } label: {
                     Label("Floating Lyrics", systemImage: "rectangle.on.rectangle")
                 }
+                .foregroundStyle(nowPlaying ? Color.white : .primary)
                 .disabled(app.player.current == nil)
                 .help("Floating Lyrics")
                 .accessibilityIdentifier("open-floating-lyrics")

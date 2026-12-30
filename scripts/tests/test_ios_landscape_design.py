@@ -340,6 +340,13 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIn('sortIconSize: CGFloat = 11', source)
         self.assertIn('Picker("Sort By", selection: $order)', mac)
 
+    def test_mac_floating_lyrics_icon_follows_the_page_background(self):
+        shell = (ROOT / 'apps/Shared/TinytuneApp.swift').read_text()
+        button = shell.split('openWindow(id: "floating-lyrics")', 1)[1].split(
+            '.accessibilityIdentifier("open-floating-lyrics")', 1)[0]
+        self.assertIn('.foregroundStyle(nowPlaying ? Color.white : .primary)', button)
+        self.assertIn('.disabled(app.player.current == nil)', button)
+
     def test_mac_player_menus_share_icon_geometry_and_keep_the_countdown(self):
         actions = (ROOT / 'apps/Shared/ListeningViews.swift').read_text()
         player = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()

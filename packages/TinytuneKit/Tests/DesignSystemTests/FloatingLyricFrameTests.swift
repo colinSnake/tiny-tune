@@ -34,6 +34,19 @@ final class FloatingLyricFrameTests: XCTestCase {
         XCTAssertNil(frame(4).current)
     }
 
+    func testTitleOnlyAppearsBeforeTheFirstSungCueEvenAfterSeeking() {
+        for showsNext in [false, true] {
+            for position in [0.75, 2.75, 3.75, 4.75, 10.75, 20, 3.0] {
+                XCTAssertFalse(frame(position, showsNext: showsNext).showsTitle)
+            }
+            XCTAssertTrue(frame(0.74, showsNext: showsNext).showsTitle)
+        }
+        let leadingBlank = LyricsDocument.parse("[00:00]\n[00:02]First\n[00:04]")
+        XCTAssertTrue(FloatingLyricFrame(document: leadingBlank, position: 1, showsNext: false).showsTitle)
+        XCTAssertFalse(FloatingLyricFrame(document: leadingBlank, position: 2, showsNext: false).showsTitle)
+        XCTAssertFalse(FloatingLyricFrame(document: leadingBlank, position: 4, showsNext: true).showsTitle)
+    }
+
     func testTranslationTakesPrecedenceOverPreview() {
         XCTAssertEqual(frame(4.75).current, "Second\nTranslation")
         XCTAssertNil(frame(4.75).next)
@@ -44,10 +57,12 @@ final class FloatingLyricFrameTests: XCTestCase {
 
     func testUntimedTextAndInvalidClocksNeverProduceActiveLines() {
         for value in [Double.nan, .infinity, -1] {
+            XCTAssertFalse(frame(value).showsTitle)
             XCTAssertNil(frame(value).current)
             XCTAssertNil(frame(value).next)
         }
         let plain = FloatingLyricFrame(document: .parse("Plain text"), position: 0, showsNext: true)
+        XCTAssertFalse(plain.showsTitle)
         XCTAssertNil(plain.current)
         XCTAssertNil(plain.next)
     }
