@@ -10,13 +10,6 @@ private enum AppBrand {
     static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "听页"
 }
 
-/// Tinytune's own interface is Simplified Chinese, independent of the system picker language.
-enum AppLanguage {
-    static let locale = Locale(identifier: "zh-Hans")
-    static let bundle = Bundle.main.url(forResource: "zh-Hans", withExtension: "lproj")
-        .flatMap(Bundle.init(url:)) ?? .main
-}
-
 @main
 struct TinytuneApp: App {
     @State private var app = AppState()
@@ -52,7 +45,7 @@ struct TinytuneApp: App {
                 .keyboardShortcut("f", modifiers: .command)
             }
         }
-        Window("Floating Lyrics", id: "floating-lyrics") {
+        Window(AppLanguage.text("Floating Lyrics"), id: "floating-lyrics") {
             FloatingLyricsWindow(app: app)
                 .environment(\.locale, AppLanguage.locale)
         }

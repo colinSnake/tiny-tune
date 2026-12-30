@@ -135,7 +135,7 @@ struct FloatingLyricsWindow: View {
                 showsAppearance.toggle()
             }
             .accessibilityIdentifier("floating-appearance")
-            .popover(isPresented: $showsAppearance) { appearance }
+            .popover(isPresented: $showsAppearance) { appearance.environment(\.locale, AppLanguage.locale) }
             control("Close", symbol: "xmark") { dismiss() }
                 .accessibilityIdentifier("floating-close")
         }
@@ -162,7 +162,7 @@ struct FloatingLyricsWindow: View {
                     .font(.subheadline.weight(.semibold))
                 Picker("Lyrics Font", selection: $fontChoice) {
                     Text("System Font").tag(FloatingLyricsFont.systemChoice)
-                    Text("上首软糖体").tag(FloatingLyricsFont.candyChoice)
+                    Text("Shangshou Ruantang").tag(FloatingLyricsFont.candyChoice)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()

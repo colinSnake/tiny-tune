@@ -1,9 +1,10 @@
+import DesignSystem
 import Domain
 import Foundation
 import Library
 
 extension Track {
-    var displayArtist: String {
+    @MainActor var displayArtist: String {
         metadata.artist ?? String(localized: "Unknown artist", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
     }
     var artwork: URL? { artworkKey.flatMap(ArtworkCache.url(for:)) }
@@ -16,7 +17,7 @@ func timeLabel(_ seconds: Double) -> String {
     return "\(total / 60):\(String(format: "%02d", total % 60))"
 }
 
-func groupCount(_ albums: Int, _ songs: Int) -> String {
+@MainActor func groupCount(_ albums: Int, _ songs: Int) -> String {
     let albumCount = String(localized: "\(albums) albums", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
     let songCount = String(localized: "\(songs) songs", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
     return "\(albumCount) · \(songCount)"

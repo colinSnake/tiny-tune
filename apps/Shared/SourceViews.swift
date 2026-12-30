@@ -313,7 +313,7 @@ struct ImportSheet: View {
                         .font(.caption).foregroundStyle(TuneTheme.secondary)
                 }
                 let allSelected = flow.selectedRecovery.count == change.recoverable.count
-                Button(allSelected ? "Deselect All" : "Select All") { app.selectAllRecovery(!allSelected) }
+                Button(allSelected ? LocalizedStringKey("Deselect All") : "Select All") { app.selectAllRecovery(!allSelected) }
                     .buttonStyle(.bordered)
                 LazyVStack(alignment: .leading, spacing: 10) {
                     ForEach(change.recoverable) { candidate in
@@ -403,7 +403,7 @@ extension View {
         phonePopover(isPresented: isPresented, anchor: anchor, content: content)
         #else
         popover(isPresented: isPresented, attachmentAnchor: .point(anchor)) {
-            content().presentationCompactAdaptation(.popover)
+            content().environment(\.locale, AppLanguage.locale).presentationCompactAdaptation(.popover)
         }
         #endif
     }
@@ -958,6 +958,7 @@ private struct PhoneSheetPrimaryButton: ButtonStyle {
 struct TuneSettings: View {
     var body: some View {
         Form {
+            LanguagePicker()
             Section("About Tinytune") {
                 Label("Local Music Player", systemImage: "music.note")
                 Text("No account or uploads.")
@@ -967,7 +968,7 @@ struct TuneSettings: View {
         .formStyle(.grouped)
         #if os(macOS)
         .navigationTitle(String(localized: "Settings", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
-        .frame(width: 440, height: 200)
+        .frame(width: 440, height: 250)
         #endif
     }
 }

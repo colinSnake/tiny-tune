@@ -122,7 +122,7 @@ struct NowPlayingActions: View {
                 .labelStyle(.iconOnly)
             AddToPlaylistMenu(app: app, song: song.id, draft: $draft)
                 .labelStyle(.iconOnly)
-                .sheet(item: $draft) { PlaylistEditor(app: app, draft: $0) }
+                .sheet(item: $draft) { PlaylistEditor(app: app, draft: $0).environment(\.locale, AppLanguage.locale) }
             SleepTimerMenu(player: app.player)
         }
     }
@@ -240,7 +240,7 @@ struct PersonalLibrary: View {
             }
         }
         .foregroundStyle(TuneTheme.primary)
-        .sheet(item: $draft) { PlaylistEditor(app: app, draft: $0) }
+        .sheet(item: $draft) { PlaylistEditor(app: app, draft: $0).environment(\.locale, AppLanguage.locale) }
         .alert("Delete Playlist?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
                presenting: deleting) { list in
             Button("Cancel", role: .cancel) {}
@@ -390,7 +390,7 @@ struct PersonalSongs: View {
         .navigationBarTitleDisplayMode(.inline)
         #endif
         .sheet(isPresented: $adding) {
-            if let playlist { SongPicker(app: app, playlist: playlist) }
+            if let playlist { SongPicker(app: app, playlist: playlist).environment(\.locale, AppLanguage.locale) }
         }
         .alert("Clear Listening History?", isPresented: $clearing) {
             Button("Cancel", role: .cancel) {}

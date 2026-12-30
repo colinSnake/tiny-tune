@@ -391,11 +391,11 @@ private struct VerticalVolumeSlider: NSViewRepresentable {
         slider.action = #selector(Coordinator.adjust(_:))
         slider.isVertical = true
         slider.isContinuous = true
-        slider.setAccessibilityLabel(String(localized: "Volume", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
         return slider
     }
 
     func updateNSView(_ slider: FocusedSlider, context: Context) {
+        slider.setAccessibilityLabel(String(localized: "Volume", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
         context.coordinator.value = $value
         slider.dismiss = dismiss
         (slider.cell as? MacDotSliderCell)?.applyAccent(for: colorScheme)
@@ -892,11 +892,11 @@ private struct PlaybackDotSlider: NSViewRepresentable {
         slider.isContinuous = true
         slider.target = slider
         slider.action = #selector(DotSlider.didAdjust)
-        slider.setAccessibilityLabel(String(localized: "Playback Position", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
         return slider
     }
 
     func updateNSView(_ slider: DotSlider, context: Context) {
+        slider.setAccessibilityLabel(String(localized: "Playback Position", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
         slider.preview = preview
         slider.seek = seek
         slider.isEnabled = seekable
@@ -1143,6 +1143,7 @@ private struct TrackLyricsPanel: View {
             LyricImportPreview(track: track, candidate: candidate, replacesExisting: isImported) {
                 try await app.saveLyrics(candidate, for: track)
             }
+            .environment(\.locale, AppLanguage.locale)
         }
         .confirmationDialog("Remove Imported Lyrics?", isPresented: $confirmsRemoval, titleVisibility: .visible) {
             Button("Remove Imported Lyrics", role: .destructive, action: removeLyrics)
@@ -1489,7 +1490,7 @@ private struct LyricImportPreview: View {
                         Text(previewText).font(.body).textSelection(.enabled)
                     }
                     Text(replacesExisting
-                         ? "This replaces the previously imported copy. The original files are not changed."
+                         ? LocalizedStringKey("This replaces the previously imported copy. The original files are not changed.")
                          : "The imported copy takes priority over the .lrc beside the audio file. The original files are not changed.")
                         .font(.footnote).foregroundStyle(TuneTheme.secondary)
                     if failed {

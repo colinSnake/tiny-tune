@@ -424,8 +424,8 @@ struct SongRows: View {
         }
         .padding(4)
         .tuneCard()
-        .sheet(item: $editingTrack) { TrackDisplayEditor(app: app, track: $0) }
-        .sheet(item: $playlistDraft) { PlaylistEditor(app: app, draft: $0) }
+        .sheet(item: $editingTrack) { TrackDisplayEditor(app: app, track: $0).environment(\.locale, AppLanguage.locale) }
+        .sheet(item: $playlistDraft) { PlaylistEditor(app: app, draft: $0).environment(\.locale, AppLanguage.locale) }
     }
 
     private func row(_ track: Track) -> some View {
@@ -775,7 +775,7 @@ struct SearchCatalog: View {
                 ContentUnavailableView {
                     Label("Search your music", systemImage: "magnifyingglass")
                 } description: {
-                    Text(app.snapshot.sources.isEmpty ? "Add a music folder before searching." : "No songs in your library")
+                    Text(app.snapshot.sources.isEmpty ? LocalizedStringKey("Add a music folder before searching.") : "No songs in your library")
                 } actions: {
                     if app.snapshot.sources.isEmpty { Button("Add Folder") { app.choose() }.disabled(!app.canImport) }
                     else { Button("View Music Sources", action: showSources) }
