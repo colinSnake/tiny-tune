@@ -14,7 +14,16 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
     public private(set) var recent: [UUID] = []
     public private(set) var playlists: [Playlist] = []
 
+    private var lyricOffsets: [UUID: Int]?
     public init() { version = 1 }
+
+    public func lyricOffset(for song: UUID) -> Int { lyricOffsets?[song] ?? 0 }
+
+    public mutating func setLyricOffset(_ value: Int, for song: UUID) {
+        if value == 0 { lyricOffsets?.removeValue(forKey: song); return }
+        if lyricOffsets == nil { lyricOffsets = [:] }
+        lyricOffsets?[song] = min(10_000, max(-10_000, value))
+    }
 
     public func playlist(_ id: UUID) -> Playlist? {
         playlists.first { $0.id == id }
@@ -88,6 +97,7 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         var existing = Set(library.tracks.map(\.id))
         existing.formUnion(library.missingTracks.map(\.id))
         existing.formUnion(library.unplayableTracks.map(\.id))
+        lyricOffsets = lyricOffsets?.filter { existing.contains($0.key) }
         favorites.removeAll { !existing.contains($0) }
         recent.removeAll { !existing.contains($0) }
         for index in playlists.indices { playlists[index].songIDs.removeAll { !existing.contains($0) } }
@@ -102,7 +112,7 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         do { data = try Data(contentsOf: url) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return .init() }
         let state = try JSONDecoder().decode(Self.self, from: data)
-        guard state.version == 1, state.recent.count <= recentLimit,
+        guard state.version == 1, state.lyricOffsets?.values.allSatisfy({ (-10_000...10_000).contains($0) }) != false, state.recent.count <= recentLimit,
               Set(state.playlists.map(\.id)).count == state.playlists.count,
               ([state.favorites, state.recent] + state.playlists.map(\.songIDs)).allSatisfy({ Set($0).count == $0.count })
         else { throw CocoaError(.fileReadCorruptFile) }

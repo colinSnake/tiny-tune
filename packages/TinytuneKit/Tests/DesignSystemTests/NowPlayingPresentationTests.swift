@@ -5,6 +5,18 @@ import SwiftUI
 import XCTest
 
 final class NowPlayingPresentationTests: XCTestCase {
+    func testIndexedPreviewAcrossConsecutiveGapsAndBackwardSeeks() {
+        let document = LyricsDocument.parse("[00:00]\n[00:01]A\n[00:02]\n[00:03]\n[00:04]B\n[00:05]\n[00:06]")
+        for time in [6.0, 4, 3, 2, 1.5, 0, -1, 9] {
+            let window = NowPlayingLyricWindow(document: document, position: time)
+            let start = (document.cueIndex(at: time) ?? -1) + 1
+            let expected = document.cues.indices.dropFirst(start).first { !document.cues[$0].lines.isEmpty }
+            XCTAssertEqual(window.upcoming, expected)
+            XCTAssertEqual(window.current, document.index(at: time))
+            XCTAssertEqual(window.visible, time >= 2 && time < 4 ? [4] : [1, 4])
+        }
+    }
+
     func testStackedRecordYieldsSpaceForWrappedLyricsOnBothPlatforms() {
         for (art, minimum, maximum) in [(NowPlayingRecordGeometry.phone, CGFloat(160), CGFloat(340)),
                                         (NowPlayingRecordGeometry(), CGFloat(144), CGFloat(366))] {

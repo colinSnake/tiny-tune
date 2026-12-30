@@ -340,6 +340,15 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIn('sortIconSize: CGFloat = 11', source)
         self.assertIn('Picker("Sort By", selection: $order)', mac)
 
+    def test_mac_player_menus_share_icon_geometry_and_keep_the_countdown(self):
+        actions = (ROOT / 'apps/Shared/ListeningViews.swift').read_text()
+        player = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()
+        for name in ['Add to Playlist', 'Sleep Timer', 'Lyrics Options']:
+            self.assertIn('PlayerMenuIcon("' + name + '"', actions + player)
+        self.assertIn('Text(date, style: .timer)', actions)
+        menu = player.split('private var lyricsMenu:', 1)[1].split('private func selectLyricsAction', 1)[0]
+        self.assertNotIn('.menuStyle(.borderlessButton)', menu)
+
     def test_phone_lyrics_options_use_shared_popover_before_presenting_next_action(self):
         source = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()
         menu = source.split('private var lyricsMenu:', 1)[1].split('private func actionLabel', 1)[0]

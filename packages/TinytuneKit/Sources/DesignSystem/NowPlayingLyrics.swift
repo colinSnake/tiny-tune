@@ -52,18 +52,12 @@ struct NowPlayingLyricWindow: Equatable {
     init(document: LyricsDocument, position: Double) {
         cue = document.cueIndex(at: position)
         current = cue.flatMap { document.cues[$0].lines.isEmpty ? nil : $0 }
-        upcoming = document.cues.indices.dropFirst((cue ?? -1) + 1)
-            .first { !document.cues[$0].lines.isEmpty }
-
-        let populated = document.cues.indices.filter { !document.cues[$0].lines.isEmpty }
+        let populated = document.populatedCueIndices
+        let next = document.nextPopulatedOffset(after: cue)
+        upcoming = next < populated.count ? populated[next] : nil
         // Empty cues after the final sung line mark an outro, not a reason to hide lyrics.
         let hasTrailingGap = current == nil && upcoming == nil && cue != nil
-        let trailing = hasTrailingGap ? populated.last : nil
-        guard let anchor = current ?? upcoming ?? trailing,
-              let offset = populated.firstIndex(of: anchor) else {
-            visible = []
-            return
-        }
+        let offset = current == nil ? next : next - 1
         // During an instrumental gap, show only future lyrics rather than stale sung lines.
         let start = hasTrailingGap ? max(0, populated.count - Self.visibleLineCount)
             : current == nil ? offset

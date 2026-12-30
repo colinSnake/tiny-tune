@@ -86,10 +86,30 @@ struct FavoriteAction: View {
     }
 }
 
+#if os(macOS)
+struct PlayerMenuIcon: View {
+    let title: LocalizedStringKey
+    let symbol: String
+
+    init(_ title: LocalizedStringKey, symbol: String) {
+        self.title = title
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 16, weight: .regular))
+            .frame(width: 20, height: 20)
+            .accessibilityLabel(title)
+    }
+}
+#endif
+
 struct AddToPlaylistMenu: View {
     let app: AppState
     let song: UUID
     @Binding var draft: PlaylistDraft?
+    var inPlayer = false
 
     var body: some View {
         Menu {
@@ -105,7 +125,15 @@ struct AddToPlaylistMenu: View {
                 .disabled(included)
             }
         } label: {
+            #if os(macOS)
+            if inPlayer {
+                PlayerMenuIcon("Add to Playlist", symbol: "text.badge.plus")
+            } else {
+                Label("Add to Playlist", systemImage: "text.badge.plus")
+            }
+            #else
             Label("Add to Playlist", systemImage: "text.badge.plus")
+            #endif
         }
         .help("Add to Playlist")
         .disabled(!app.listeningAvailable)
@@ -120,7 +148,7 @@ struct NowPlayingActions: View {
         if let song = app.player.current {
             FavoriteAction(app: app, song: song.id)
                 .labelStyle(.iconOnly)
-            AddToPlaylistMenu(app: app, song: song.id, draft: $draft)
+            AddToPlaylistMenu(app: app, song: song.id, draft: $draft, inPlayer: true)
                 .labelStyle(.iconOnly)
                 .sheet(item: $draft) { PlaylistEditor(app: app, draft: $0).environment(\.locale, AppLanguage.locale) }
             SleepTimerMenu(player: app.player)
@@ -150,11 +178,13 @@ private struct SleepTimerMenu: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: player.sleepTimer == nil ? "moon.zzz" : "moon.zzz.fill")
                 #if os(macOS)
+                PlayerMenuIcon("Sleep Timer", symbol: player.sleepTimer == nil ? "moon.zzz" : "moon.zzz.fill")
                 if case .deadline(let date) = player.sleepTimer {
                     Text(date, style: .timer).font(.caption.monospacedDigit()).fixedSize()
                 }
+                #else
+                Image(systemName: player.sleepTimer == nil ? "moon.zzz" : "moon.zzz.fill")
                 #endif
             }
         }

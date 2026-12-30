@@ -31,7 +31,10 @@ public final class Player {
     public private(set) var phase: PlaybackPhase = .idle
     public private(set) var position: Double = 0
     public private(set) var duration: Double = 0
-    public private(set) var current: Track?
+    public private(set) var current: Track? {
+        didSet { if oldValue?.id != current?.id { onTrackChange?() } }
+    }
+    @ObservationIgnored public var onTrackChange: (() -> Void)?
     public private(set) var upcoming: [Track] = []
     public private(set) var mode: PlaybackMode = .sequential
     private var repeatMode: RepeatMode { mode == .repeatOne ? .one : .off }

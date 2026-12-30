@@ -21,6 +21,12 @@ public actor ImportedLyricsStore {
     }
 
     private let directory: URL
+    private struct CacheKey: Equatable {
+        let id: UUID
+        let revision: Int
+        let delay: Int
+    }
+    private var cached: (key: CacheKey, result: Resolved?)?
 
     public init(directory: URL = URL.applicationSupportDirectory
         .appending(path: "Tinytune/ImportedLyrics", directoryHint: .isDirectory)) {
@@ -41,6 +47,7 @@ public actor ImportedLyricsStore {
         try Task.checkCancellation()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try candidate.data.write(to: file(for: trackID), options: .atomic)
+        cached = nil
     }
 
     public func read(for trackID: UUID) throws -> LyricsDocument? {
@@ -59,7 +66,22 @@ public actor ImportedLyricsStore {
         return try LyricsSidecar.read(bookmark: bookmark, audioPath: audioPath).map { .init(document: $0, isImported: false) }
     }
 
+    /// Each revision represents a single reader session. Explicit reloads, catalog changes and
+    /// track transitions start a new session. Health checks use uncached resolve instead.
+    public func displayedLyrics(for id: UUID, bookmark: Data?, audioPath: RelativeAudioPath,
+                                revision: Int, delay: Int) throws -> Resolved? {
+        try Task.checkCancellation()
+        let key = CacheKey(id: id, revision: revision, delay: delay)
+        if let cached, cached.key == key { return cached.result }
+        let result = try resolve(for: id, bookmark: bookmark, audioPath: audioPath).map {
+            Resolved(document: $0.document.shifted(by: delay), isImported: $0.isImported)
+        }
+        cached = (key, result)
+        return result
+    }
+
     public func remove(for trackID: UUID) throws {
+        cached = nil
         do { try FileManager.default.removeItem(at: file(for: trackID)) }
         catch let error as CocoaError where error.code == .fileNoSuchFile { return }
     }

@@ -1159,8 +1159,16 @@ private struct TrackLyricsPanel: View {
     }
 
     @ViewBuilder private var standardPanel: some View {
-        if inline { summary }
-        else { fullPanel }
+        if inline {
+            summary.toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    lyricsMenu
+                        #if os(macOS)
+                        .foregroundStyle(.white)
+                        #endif
+                }
+            }
+        } else { fullPanel }
     }
 
     // Some file providers identify .lrc as plain text. Validate the extension again on read.
@@ -1184,10 +1192,10 @@ private struct TrackLyricsPanel: View {
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: .infinity)
                 } else {
-                    NowPlayingLyricStrip(document: document, position: previewPosition ?? app.player.position,
-                                         duration: app.player.duration, canSeek: app.player.seekingAvailable,
-                                         animates: previewPosition == nil,
-                                         onSelect: previewPosition == nil ? { seekAndResume($0) } : nil)
+                    TimedLyricPreview(document: document, track: track, player: app.player,
+                                      cue: document.cueIndex(at: previewPosition ?? app.player.position),
+                                      previewPosition: previewPosition)
+                        .equatable()
                 }
             }
         }
@@ -1203,7 +1211,15 @@ private struct TrackLyricsPanel: View {
                         .font(.caption.weight(.medium)).buttonStyle(.bordered)
                         .accessibilityIdentifier("follow-lyrics")
                 }
-                if case .loaded = content { lyricsMenu }
+                switch content {
+                case .loaded, .missing:
+                    lyricsMenu
+                        #if os(macOS)
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        #endif
+                default: EmptyView()
+                }
             }.padding(.horizontal, 16).frame(minHeight: 48)
             Divider()
             Group {
@@ -1288,6 +1304,23 @@ private struct TrackLyricsPanel: View {
             .accessibilityIdentifier("import-lyrics")
     }
 
+    @ViewBuilder private var timingControls: some View {
+        if case let .loaded(lyrics) = content, !lyrics.document.cues.isEmpty {
+            let delay = app.listening.lyricOffset(for: track.id)
+            Group {
+                Text("Lyrics timing: \(delay > 0 ? "+" : "")\(delay) ms").monospacedDigit()
+                Button("Earlier by 0.1 Seconds") { app.adjustLyrics(for: track.id, by: -100) }.disabled(delay <= -10000)
+                Button("Reset Lyrics Timing") { app.adjustLyrics(for: track.id, by: nil) }.disabled(delay == 0)
+                Button("Later by 0.1 Seconds") { app.adjustLyrics(for: track.id, by: 100) }.disabled(delay >= 10000)
+            }
+            .disabled(!app.listeningAvailable)
+            #if os(iOS)
+            .padding(.vertical, 10)
+            .buttonStyle(.bordered)
+            #endif
+        }
+    }
+
     private var lyricsMenu: some View {
         Group {
             #if os(iOS)
@@ -1301,6 +1334,14 @@ private struct TrackLyricsPanel: View {
             .accessibilityLabel("Lyrics Options")
             .phonePopover(isPresented: $showsLyricsOptions) {
                 PhoneActionPopover {
+                    GridRow {
+                        PhonePopoverAction("Reload Lyrics", symbol: "arrow.clockwise") {
+                            showsLyricsOptions = false
+                            app.reloadLyrics()
+                        }
+                    }
+                    PhonePopoverDivider()
+                    timingControls
                     GridRow {
                         PhonePopoverAction("Import Lyrics…", symbol: "doc.badge.plus") { selectLyricsAction(.importFile) }
                             .accessibilityIdentifier("import-lyrics")
@@ -1320,6 +1361,8 @@ private struct TrackLyricsPanel: View {
             }
             #else
             Menu {
+                Button("Reload Lyrics", systemImage: "arrow.clockwise", action: app.reloadLyrics)
+                timingControls
                 Button("Import Lyrics…", systemImage: "doc.badge.plus") { isPicking = true }
                     .accessibilityIdentifier("import-lyrics")
                 if isImported {
@@ -1327,10 +1370,12 @@ private struct TrackLyricsPanel: View {
                         .accessibilityIdentifier("remove-imported-lyrics")
                 }
             } label: {
-                Label("Lyrics Options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                if inline {
+                    PlayerMenuIcon("Lyrics Options", symbol: "ellipsis.circle")
+                } else {
+                    Label("Lyrics Options", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
+                }
             }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
             #endif
         }
         .disabled(!app.canImport || processingFile)
@@ -1449,15 +1494,36 @@ private struct TrackLyricsPanel: View {
         }
     }
 
-    private func seekAndResume(_ seconds: Double) {
-        guard app.player.current == track, app.player.seekingAvailable else { return }
-        app.player.seekAndResume(seconds)
-    }
-
     private func scroll(_ proxy: ScrollViewProxy, to target: Int) {
         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
             proxy.scrollTo(target, anchor: target == -1 ? .top : .center)
         }
+    }
+}
+
+/// Time updates within one cue don't change the text, line breaks or lyric actions.
+private struct TimedLyricPreview: View, Equatable {
+    let document: LyricsDocument
+    let track: Track
+    let player: Player
+    let cue: Int?
+    let previewPosition: Double?
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.player === rhs.player && lhs.cue == rhs.cue && (lhs.previewPosition == nil) == (rhs.previewPosition == nil)
+            && lhs.track == rhs.track && lhs.document == rhs.document
+    }
+
+    var body: some View {
+        NowPlayingLyricStrip(document: document, position: cue.map { document.cues[$0].seconds } ?? -1,
+                             duration: player.duration, canSeek: player.seekingAvailable,
+                             animates: previewPosition == nil,
+                             onSelect: previewPosition == nil ? { seekAndResume($0) } : nil)
+    }
+
+    private func seekAndResume(_ seconds: Double) {
+        guard player.current == track, player.seekingAvailable else { return }
+        player.seekAndResume(seconds)
     }
 }
 

@@ -157,6 +157,7 @@ final class AppState {
 
     init(importedLyrics: ImportedLyricsStore = .init()) {
         self.importedLyrics = importedLyrics
+        player.onTrackChange = { [weak self] in self?.invalidateLyricCache() }
         player.onPlaybackStarted = { [weak self] id in
             self?.editListening { $0.recordPlayback(id) }
         }
@@ -622,7 +623,7 @@ final class AppState {
         }
         if let updatedTracks { player.refreshCatalogMetadata(updatedTracks) }
         else { player.restoreCheckpoint(tracks: snapshot.tracks) }
-        configureBluetoothLyrics()
+        reloadLyrics()
         verifySources()
     }
 
@@ -653,14 +654,23 @@ final class AppState {
     }
 
     // All open lyric views display the current track, including the separate macOS window.
+    private func invalidateLyricCache() { lyricsRevision += 1 }
+
     func reloadLyrics() {
-        lyricsRevision += 1
+        invalidateLyricCache()
         configureBluetoothLyrics()
     }
 
     func lyrics(for track: Track) async throws -> ImportedLyricsStore.Resolved? {
-        try await importedLyrics.resolve(for: track.id, bookmark: snapshot.sources.first { $0.id == track.rootID }?.bookmark,
-                                         audioPath: track.path)
+        let bookmark = snapshot.sources.first { $0.id == track.rootID }?.bookmark
+        return try await importedLyrics.displayedLyrics(for: track.id, bookmark: bookmark, audioPath: track.path,
+                                                        revision: lyricsRevision, delay: listening.lyricOffset(for: track.id))
+    }
+
+    func adjustLyrics(for id: UUID, by delta: Int?) {
+        guard player.current?.id == id else { return }
+        let value = delta.map { listening.lyricOffset(for: id) + $0 } ?? 0
+        if editListening({ $0.setLyricOffset(value, for: id) }) { reloadLyrics() }
     }
 
     func saveLyrics(_ candidate: ImportedLyricsStore.Candidate, for track: Track) async throws {

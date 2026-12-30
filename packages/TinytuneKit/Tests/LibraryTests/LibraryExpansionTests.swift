@@ -4,6 +4,12 @@ import Foundation
 import XCTest
 
 final class LibraryExpansionTests: XCTestCase {
+    private func song(_ name: String, _ singer: String = "A", _ duration: Double = 90, _ added: Double = 0) -> Track {
+        .init(rootID: UUID(), path: RelativeAudioPath("\(name).wav")!,
+              metadata: .init(title: name, artist: singer, albumArtist: nil, album: "Test"),
+              duration: duration, dateAdded: Date(timeIntervalSince1970: added))
+    }
+
     @MainActor
     func testScanReuseRechecksScopeChangesAndCacheDamage() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -30,5 +36,29 @@ final class LibraryExpansionTests: XCTestCase {
         XCTAssertTrue(updated.audio.isEmpty)
         XCTAssertEqual(updated.reusedCount, 0)
         XCTAssertThrowsError(try AudioScanner.verifyAccepted(second, in: folder))
+    }
+
+    @MainActor
+    func testLyricRevisionAndTiming() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = ImportedLyricsStore(directory: folder)
+        let track = song("Test")
+        let file = folder.appending(path: track.id.uuidString + ".lrc")
+        try Data("[00:01] [00:03]测试<00:01.20>行".utf8).write(to: file)
+        func read(_ revision: Int, _ delay: Int) async throws -> LyricsDocument? {
+            try await store.displayedLyrics(for: track.id, bookmark: nil, audioPath: track.path,
+                                            revision: revision, delay: delay)?.document
+        }
+        let initial = try await read(1, 100)
+        XCTAssertEqual(initial?.cues.map(\.milliseconds), [1100, 3100])
+        XCTAssertEqual(initial?.cues.first?.lines, ["测试行"])
+        XCTAssertEqual(initial?.shifted(by: -4000).cues.count, 1)
+        try Data("[00:02]新行".utf8).write(to: file)
+        let cached = try await read(1, 100)
+        XCTAssertEqual(cached, initial)
+        let fresh = try await read(2, 100)
+        XCTAssertEqual(fresh?.cues.map(\.milliseconds), [2100])
     }
 }
