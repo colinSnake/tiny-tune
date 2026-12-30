@@ -24,7 +24,12 @@ export function tagSongMp3(audio: Buffer, song: Pick<SongSummary, 'title' | 'art
   };
   const text = (value: string) => Buffer.concat([Buffer.from([1, 255, 254]), Buffer.from(value.slice(0, 240), 'utf16le')]);
   const frames = [frame('TIT2', text(song.title)), frame('TPE1', text(song.artist))];
-  if (song.provider && song.id) frames.push(frame('TXXX', text(`TINYTUNE_SOURCE${String.fromCharCode(0)}${song.provider}:${song.id}`)));
+  if (song.provider && song.id) {
+    // TXXX has two UTF-16 strings. Both need their own byte order mark.
+    const description = text('TINYTUNE_SOURCE');
+    const value = text(`${song.provider}:${song.id}`).subarray(1);
+    frames.push(frame('TXXX', Buffer.concat([description, Buffer.alloc(2), value])));
+  }
   if (cover) frames.push(frame('APIC', Buffer.concat([Buffer.from([0]), Buffer.from(cover.mime, 'ascii'), Buffer.from([0, 3, 0]), cover.data])));
   const body = Buffer.concat(frames), header = Buffer.from([73, 68, 51, 3, 0, 0, 0, 0, 0, 0]);
   for (let i = 0; i < 4; i++) header[9 - i] = body.length >>> (7 * i) & 127;
