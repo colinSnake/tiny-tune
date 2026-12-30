@@ -5,7 +5,7 @@
 ## 标志与色彩
 
 - **正式源稿**：[听页 Logo SVG](tingye-logo.svg)。主色由鸢尾紫 `#8367F4` 过渡到玫瑰粉 `#ED83B5`，中段为柔和紫。Logo 使用渐变；小字号正文、状态文本和错误提示不使用渐变。
-- **语义色**：浅色底 `#FAF8FC`、白色浮层、主文字 `#2A2331`、辅助文字 `#756B7E`；深色底 `#19151F`、浮层 `#27212D`、浅色文字 `#F7F1FA`。按钮与可读控件使用实色鸢尾紫 `#6D4AC4`（深色外观 `#C1A9FF`），不以渐变替代文本对比。警告、错误、成功维持独立语义色。
+- **语义色**由 [TuneTheme](../../packages/TinytuneKit/Sources/DesignSystem/Components.swift) 维护，见[配色与对比度测试](../../packages/TinytuneKit/Tests/DesignSystemTests/TuneThemeTests.swift)。警告、错误、成功维持独立语义。
 - **使用原则**：真实专辑封面保留原色；品牌紫粉用于标志、选中反馈和少量主要强调，不铺满整页。
 - **图标导出**：iOS PNG 使用不透明浅纸底；macOS 图标使用透明画布。通过 `scripts/render-tingye-icons.py` 从主 SVG 同步导出，勿单独手工漂移图形。
 

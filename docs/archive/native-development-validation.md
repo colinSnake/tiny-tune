@@ -1,8 +1,10 @@
 # 原生开发版验证记录
 
+> 历史记录。命令、临时路径及结果仅适用于当时的环境。当前发布门槛见[路线图](../roadmap.md)。
+
 > 构建独立的 macOS Debug 测试副本时，传入 `TINYTUNE_MACOS_BUNDLE_IDENTIFIER=org.tinytune.player.qa`。不要从命令行全局覆盖 `PRODUCT_BUNDLE_IDENTIFIER`，否则 Swift package 的资源 Bundle 也会被改成相同 ID，导致默认封面无法加载。
 
-> 2026-11-19（Asia/Shanghai） · UI 与最小功能已接通；[M0](m0-device-validation.md) 与 [M1](roadmap.md#m1--原生工程与纵向切片) 均未达到退出条件。
+> 2026-11-19（Asia/Shanghai） · UI 与最小功能已接通；[M0](m0-device-validation.md) 与 [M1](../roadmap.md#m1--原生工程与纵向切片) 均未达到退出条件。
 
 ## 环境与验证结果
 
@@ -236,7 +238,7 @@ iPhone 17 Pro Max／iOS 27.2.1，连接现有物理设备，通过 Device Hub �
 
 ## 01「琴身嵌梅」图标复验
 
-2026-11-20（Asia/Shanghai）：按确认改用[位置对照图](brand/tinytune-brand-plum-blossom-preview.png)中间的 01「琴身嵌梅」，iOS 与 macOS 资源均从[嵌梅源稿](brand/tinytune-app-icon-xianfeng-plum-inlay.svg)重新导出。淡金梅花嵌于琵琶琴身右侧，琴头与笛口之间保留留白。松笺主题、App 显示名及 Bundle ID 不变。
+2026-11-20（Asia/Shanghai）：按确认改用[位置对照图](../brand/tinytune-brand-plum-blossom-preview.png)中间的 01「琴身嵌梅」，iOS 与 macOS 资源均从[嵌梅源稿](../brand/tinytune-app-icon-xianfeng-plum-inlay.svg)重新导出。淡金梅花嵌于琵琶琴身右侧，琴头与笛口之间保留留白。松笺主题、App 显示名及 Bundle ID 不变。
 
 - `scripts/check.sh` 退出 0：43 个 XCTest（播放 22、曲库 7、领域 12、设计系统 2）通过；macOS、iOS 通用设备（无签名）、iOS 模拟器三项构建通过。
 - 全部 11 个 `AppIcon` 槽位（8 张 PNG）与 01 的导出尺寸、色彩模式和像素一致。抽查三份构建产物中的图标（macOS `.icns`、iOS 设备与模拟器的 iPhone 图标 PNG），目视确认均为 01；macOS `codesign --verify --strict` 通过。未在模拟器或真机安装复验，也未复验应用内主题或交互。

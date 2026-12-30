@@ -16,17 +16,14 @@
 
 ## 运行开发版
 
-1. 用 Xcode 打开 [`tinytune.xcworkspace`](tinytune.xcworkspace)。选择 **Tinytune-macOS → My Mac**，或 **Tinytune-iOS → iPhone 模拟器**，点击 Run（⌘R）。若之前运行过旧版，先退出旧版并执行 **Product → Clean Build Folder**，再从 Xcode 运行；Mac 新产物名为 `听页.app`。最低部署目标为 macOS 14 和 iOS 17，使用 Swift 6，不依赖第三方 Swift 包。实测工具链见[开发验证记录](docs/native-development-validation.md)。
+1. 用 Xcode 打开 [`tinytune.xcworkspace`](tinytune.xcworkspace)。选择 **Tinytune-macOS → My Mac**，或 **Tinytune-iOS → iPhone 模拟器**，点击 Run（⌘R）。构建前退出旧版并执行 **Product → Clean Build Folder**。最低部署目标见 [Package.swift](packages/TinytuneKit/Package.swift)。
 2. 点击「添加文件夹」，选一个含音乐的小目录，查看扫描结果后确认。Mac 上可双击歌曲；iPhone 上可点按歌曲并从底部迷你播放器打开「正在播放」。
 3. iPhone 真机开发可在本机的 `.local/tinytune-ios-signing.xcconfig` 中设置 `DEVELOPMENT_TEAM = <你的 Apple 开发团队 ID>`。该文件不进入 Git；仓库不包含个人签名团队、开发证书或描述文件。
 
 Mac 原生客户端没有需要启动的服务。也可以在仓库根目录用终端构建并打开（若正在运行旧版，先退出）：
 
 ```sh
-xcodebuild -workspace tinytune.xcworkspace -scheme Tinytune-macOS \
-  -destination "platform=macOS,arch=$(uname -m)" \
-  -derivedDataPath "$PWD/.build-output/macOS" build && \
-  open "$PWD/.build-output/macOS/Build/Products/Debug/听页.app"
+scripts/check.sh macOS && open "$PWD/.build-output/macOS/Build/Products/Debug/听页.app"
 ```
 
 先试合成样本（需要 Python 3；命令不会覆盖既有目录）：
@@ -100,12 +97,11 @@ App 播放本地音频时可读取同目录、同名的 `.lrc`（例如 `01 曲�
 
 给当前歌曲单独加歌词时，在同一菜单选择「导入歌词…」。选择 UTF-8 `.lrc`，对照预览里的音频路径确认版本后导入；文件不必和音频同名。导入的歌词按曲目保存，优先于同目录歌词。不再使用时，从同一菜单选择「移除导入的歌词」，即可恢复读取同目录歌词。导入与移除都不会改动原文件或打断播放。
 
-- `apps/Shared/`：两端共用的 SwiftUI 界面、平台导航及应用状态；各平台单独维护权限和应用配置。
-- `packages/TinytuneKit/`：同一个本地 Swift Package，提供 `Domain`、`Library`、`Playback`、`DesignSystem` 四个模块。
-- `scripts/check.sh`：运行 Swift Package 测试，并构建 Mac、无签名 iOS 设备目标与 iOS 模拟器目标。
+可在[独立 Web 工作台](tools/LyricsWorkbench/README.md)查找、核对并下载 `.lrc`，再带回 App。
 
-## 开发状态
+## 开发与验收
 
-已接通扫描预览、持久音乐库、浏览搜索、来源管理、播放控制和队列。开发版应用内默认简体中文，采用[「折光笺」Logo 与紫粉渐变主题](docs/brand/README.md)，配折页与声波原创矢量插画；系统面板和歌曲元数据保留各自的语言。开发版用一个按钮切换顺序播放、单曲循环、随机播放，并支持本地续播和切歌时跳过不可播放的候选。独立 QA 版已在 iPhone 真机跑通本机目录导入、冷启动续播、回主屏后的自然切歌及控制中心媒体操作；物理锁屏由用户真机补测通过；来源撤权和 Mac 硬件媒体键仍待验收。见[实体 iPhone 复验](docs/native-development-validation.md#实体-iphone-复验)。
-
-[PRD](docs/prd.md) · [UI 设计](docs/ui-design.md) · [路线图](docs/roadmap.md) · [M0 真机记录](docs/m0-device-validation.md) · [本地试用交接](docs/local-preview.md)
+- [产品行为和架构](docs/prd.md) · [交互与无障碍](docs/ui-design.md) · [品牌资产](docs/brand/README.md) · [发布验收](docs/roadmap.md)
+- `scripts/check.sh` 运行原生全套检查。指定 `macOS`、`iPhoneOS`、`iOSSimulator` 或 `TinytuneKit` 可单跑目标，例如 `scripts/check.sh TinytuneKit --filter ImportPolicyTests`。
+- 原生构建目录由脚本按目标管理。`scripts/check.sh macOS --clean-only` 仅清理对应产物。首次遇到未标记的旧目录会停止，请先核对内容。
+- 在根目录用 `python3 -B -m unittest discover -s scripts/tests` 检查工程、界面结构和文档链接。工作台验证见[模块说明](tools/LyricsWorkbench/README.md#验证)。

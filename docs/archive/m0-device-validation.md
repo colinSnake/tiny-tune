@@ -1,6 +1,8 @@
 # M0 真机验证记录
 
-> 2026-11-19（Asia/Shanghai） · **进行中，未达到 M0 放行条件** · [路线图](roadmap.md#m0--可行性栅栏) / [PRD](prd.md)。这是一次性原生探针的证据，不是正式播放器的验收结论。
+> 历史记录。命令、临时路径及结果仅适用于当时的环境。当前发布门槛见[路线图](../roadmap.md)。
+
+> 2026-11-19（Asia/Shanghai） · **进行中，未达到 M0 放行条件** · [路线图](../roadmap.md#m0--可行性栅栏) / [PRD](../prd.md)。这是一次性原生探针的证据，不是正式播放器的验收结论。
 
 ## 开发版验收进展
 
@@ -8,7 +10,7 @@
 
 - Mac：[工具实测](native-development-validation.md#mac-媒体验收)通过普通空格的播放／暂停与焦点隔离、底栏单次切歌，并核对 QA 进程内发布的曲名／时长／进度／播放状态。系统「播放中」卡片已由用户确认显示；系统播放及单次「下一首」由工具实测通过，暂停按钮和动态进度待测，物理外接卷仍阻塞；实体「下一首」[首次用户手测](native-development-validation.md#mac-实体下一首首次手测)及[单 QA 隔离复测](native-development-validation.md#mac-隔离媒体会话与格式预检)均失败；隔离复测确认系统服务收到播放／暂停变更、真实按键未观察到 App 回调。系统面板切歌对照已通过；[此前排查](native-development-validation.md#mac-实体键本轮排查)未定位按键进入系统前还是路由阶段丢失；[后续只读诊断](native-development-validation.md#mac-实体键只读诊断)确认有媒体控制描述符，但未检测实体按键输入，未修复或重新验收。[Mac App 格式矩阵与本地来源重连](native-development-validation.md#mac-格式矩阵与本地来源重连)补充六种合成样本的导入／播放状态／seek／自然切歌，以及本机重命名后的重新授权和冷启续播；不计为双端矩阵或外接卷恢复。
 - iPhone：[既有开发版真机证据](native-development-validation.md#实体-iphone-复验)已覆盖本机目录导入、冷启动、回主屏自然切歌与控制中心；物理锁屏保留为**用户手测通过**。[此前工具实测](native-development-validation.md#实体-iphone-来源与音频打断)通过同提供者移址后回前台与冷启播放、系统「文件」预览抢占后的暂停与手动续播。[格式与来源恢复工具实测](native-development-validation.md#iphone-格式矩阵与来源恢复)通过六种合成格式导入、时钟推进、自然切曲，坏 MP3 被拒；ALAC seek 与单按钮模式切换通过。独立来源容器消失后保留索引及暂停点；修复重建目录拒绝重连后，显式预览、确认及冷启手动续播通过。[后续真机复验](native-development-validation.md#iphone-进度与单曲循环复验)通过 MP3、M4A AAC、ADTS AAC、FLAC 的暂停端点 seek，及 MP3 单曲循环跨曲末（同曲同队列）。WAV 独立 seek 阻塞，新增四种的精确曲中 seek 未测。实际撤权、线控与耳机断开阻塞；来电、第三方 File Provider 掉线和受保护样本未测。
-- 尚未跨过 M0 放行门槛；范围与未完成条件见[路线图](roadmap.md#m0--可行性栅栏)。 已完成[独立 Release 本地试用包](local-preview.md)交接；Mac 的 30 首核心链路通过，iPhone 开发签名包安装和启动通过。环境受限项留档延期，不阻塞本地试用。
+- 尚未跨过 M0 放行门槛；范围与未完成条件见[路线图](../roadmap.md#m0--可行性栅栏)。 已完成[独立 Release 本地试用包](local-preview.md)交接；Mac 的 30 首核心链路通过，iPhone 开发签名包安装和启动通过。环境受限项留档延期，不阻塞本地试用。
 
 ## 实际环境与范围
 

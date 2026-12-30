@@ -1,8 +1,10 @@
 # 「山间听曲」飞鸟版 · 视觉验收
 
+> 历史记录。命令、临时路径及结果仅适用于当时的环境。当前发布门槛见[路线图](../roadmap.md)。
+
 ## 对照条件
 
-- 视觉基准：对话中确认的 `shanjian-birds-v03.png` 及其三个未缩放界面图（`shanjian-birds-macos.png`、`shanjian-birds-ios-light.png`、`shanjian-birds-ios-dark.png`）。插画原稿归档于 [`docs/brand/landscape/`](docs/brand/landscape/)；macOS 深色为从同一横卷衍生的补充配色，定稿板没有对应截图。
+- 视觉基准：对话中确认的 `shanjian-birds-v03.png` 及其三个未缩放界面图（`shanjian-birds-macos.png`、`shanjian-birds-ios-light.png`、`shanjian-birds-ios-dark.png`）。插画原稿归档于 [`docs/brand/landscape/`](../brand/landscape/)；macOS 深色为从同一横卷衍生的补充配色，定稿板没有对应截图。
 - 运行状态：空曲库、默认文字大小、未打开任何弹窗。macOS 独立测试应用窗口 **1120 × 720 pt**，截图 **1120 × 720 px**；iPhone 17 Pro 模拟器（iOS 26.5）**402 × 874 pt**，截图 **1206 × 2622 px**。比对统一转换为 sRGB，手机图降采样至 **402 × 874 px**。
 - 运行截图：`.build-output/landscape-qa.w4tGdS/` 下的 `mac-final-light.png`、`mac-final-dark.png`、`iphone-final-light.png`、`iphone-final-dark.png`。同一对话内的 `shanjian-design-comparison.png` 上方为稿件，下方为应用运行截图。
 
