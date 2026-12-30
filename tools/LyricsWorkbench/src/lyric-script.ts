@@ -35,6 +35,11 @@ function mapLyricBody(text: string, transform: (part: string) => string): string
     line.split(timeTag).map((part, j) => j % 2 || !han.test(part) ? part : transform(part)).join('')).join('');
 }
 
+// Keep all protected text, time tags, metadata and line breaks available for byte-level comparison.
+export function lyricStructure(text: string) {
+  return mapLyricBody(text, part => part.replace(/\p{Script=Han}/gu, '#'));
+}
+
 // Narrow contextual decisions; don't map ambiguous glyphs in names or valid words.
 const aspect = /([朝望看等听捧抱拉握抓牵揣贴靠倚带背跟伴守笑哭喊唱说想念爱恨留站坐蹲躺走跑睡做活盼忍迎沿趁闪亮映飘飞倒流挂躲藏压含举拿开关绕数跳撑困挥])著/gu;
 const authorForms = '(?:著作(?:权)?|著名|名著|显著|卓著|原著|译著|撰著|编著|论著|专著|巨著|土著|执著)';

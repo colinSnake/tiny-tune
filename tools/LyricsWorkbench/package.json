@@ -13,6 +13,7 @@
     "build": "pnpm clean:build && pnpm typecheck && vite build --configLoader native && esbuild src/server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/index.js",
     "collect": "node --env-file-if-exists=.env.local --import tsx src/collect.ts",
     "test": "node --import tsx --test test/*.test.ts",
+    "verify:library": "node --import tsx scripts/verify-library.ts",
     "typecheck": "tsc --noEmit",
     "clean:dev": "node scripts/clean.mjs dev",
     "clean:build": "node scripts/clean.mjs build",

@@ -11,13 +11,17 @@ const lyricTag = /^(?:©lyr|(?:----:com\.apple\.iTunes:|TXXX:)?(?:lyrics|syncedl
 const fields = (native: Tags) => Object.values(native).flat().filter(tag => lyricTag.test(tag.id));
 export const hasEmbeddedLyrics = (native: Tags) => fields(native).length > 0;
 
-export function matchesRecordingTags(text: string, track: Track) {
+export function matchesRecordingTags(text: string, track: Partial<Pick<Track, 'artist' | 'title' | 'albums'>>) {
+  const expected: Record<string, string[]> = {
+    ar: track.artist === undefined ? [] : [track.artist],
+    ti: track.title === undefined ? [] : [track.title],
+    al: track.albums ?? [],
+  };
   for (const line of lyricLines(text)) {
     const [, field, value] = lrcMetadata.exec(line.trim()) ?? [];
     if (!value?.trim()) continue;
-    const expected = field.toLowerCase() === 'ar' ? [track.artist] : field.toLowerCase() === 'ti' ? [track.title]
-      : field.toLowerCase() === 'al' ? track.albums : [];
-    if (expected.length && !expected.some(name => lyricNameKey(name) === lyricNameKey(value))) return false;
+    const names = expected[field.toLowerCase()];
+    if (Array.isArray(names) && names.length && !names.some(name => lyricNameKey(name) === lyricNameKey(value))) return false;
   }
   return true;
 }

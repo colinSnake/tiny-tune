@@ -33,7 +33,7 @@ export async function compatiblePreview(source: FileHandle, duration: number, si
 
 // Count samples and demuxed packet bytes separately. Tags and cover art must not
 // inflate a low-bitrate AAC recording. Neither output is used as the saved file.
-async function decode(path: string, demuxer: string, signal: AbortSignal) {
+export async function decode(path: string, demuxer: string, signal: AbortSignal) {
   const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-xerror', '-err_detect', 'explode',
     '-protocol_whitelist', 'file', '-f', demuxer, '-i', path,
     '-map', '0:a:0', '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1',
