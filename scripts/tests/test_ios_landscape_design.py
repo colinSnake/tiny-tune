@@ -202,8 +202,7 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("rescan-local-music")', source)
         self.assertIn('showsReauthorize: !local', source)
         state = (ROOT / 'apps/Shared/AppState.swift').read_text()
-        self.assertIn('snapshot.sources.isEmpty, changes.isFirstImport', state)
-        self.assertIn('changes.added > 0, report.totalSkipped == 0', state)
+        self.assertIn('report.canAutoConfirm(', state)
         self.assertIn('!UserDefaults.standard.bool(forKey: Self.localScanAttempted)', state)
 
     def test_phone_details_share_browsing_artwork_but_player_does_not(self):

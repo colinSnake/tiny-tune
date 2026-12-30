@@ -368,10 +368,9 @@ final class AppState {
                 flow?.draft = report
                 flow?.change = changes
                 scanner = nil
-                // A first USB delivery can populate an empty library. File
-                // picker imports, partial scans and all updates stay in review.
-                if firstTransfer, local != nil, snapshot.sources.isEmpty, changes.isFirstImport,
-                   changes.added > 0, report.totalSkipped == 0 {
+                if report.canAutoConfirm(firstTransfer: firstTransfer, local: local != nil,
+                                         hasSources: !snapshot.sources.isEmpty,
+                                         firstImport: changes.isFirstImport, added: changes.added) {
                     confirm()
                 }
             } catch {

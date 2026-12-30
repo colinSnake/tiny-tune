@@ -52,6 +52,11 @@ public struct ImportDraft: Sendable {
     public var reusedCount: Int { coverage.reusedCount }
     public var totalSkipped: Int { skipped.values.reduce(0) { $0 + $1.count } }
 
+    public func canAutoConfirm(firstTransfer: Bool, local: Bool, hasSources: Bool,
+                               firstImport: Bool, added: Int) -> Bool {
+        firstTransfer && local && !hasSources && firstImport && added > 0 && totalSkipped == 0
+    }
+
     public init(source: SourceDraft, audio: [ScannedAudio], replaces: UUID? = nil, skipped: [SkipReason: SkipInfo] = [:]) {
         self.init(source: source, audio: audio, replaces: replaces, skipped: skipped, coverage: .init())
     }

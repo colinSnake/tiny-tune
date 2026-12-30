@@ -79,6 +79,11 @@ public enum FolderAccess {
         return .init(name: selection.lastPathComponent, identity: digest(key), bookmark: data)
     }
 
+    // The M0 macOS probe could open a file for writing through a stale scope.
+    static func startAccess(to root: URL, stale: Bool, start: @autoclosure () -> Bool) throws {
+        guard !stale, root.isFileURL, start() else { throw FolderError.chooseAgain }
+    }
+
     public static func open(_ bookmark: Data) throws -> FolderLease {
         #if os(macOS)
         let options: URL.BookmarkResolutionOptions = [.withSecurityScope, .withoutUI, .withoutMounting]
@@ -97,9 +102,7 @@ public enum FolderAccess {
         let root: URL
         do { root = try URL(resolvingBookmarkData: bookmark, options: options, relativeTo: nil, bookmarkDataIsStale: &stale) }
         catch { throw FolderError.chooseAgain }
-        // M0: a stale macOS bookmark was observed to grant unexpected write-open access.
-        // Do not start the old scope when stale, even if its target still resolves.
-        guard !stale, root.isFileURL, root.startAccessingSecurityScopedResource() else { throw FolderError.chooseAgain }
+        try startAccess(to: root, stale: stale, start: root.startAccessingSecurityScopedResource())
         let lease = FolderLease(directory: root)
         guard let values = try? root.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey, .isAliasFileKey]),
               values.isDirectory == true, values.isSymbolicLink != true, values.isAliasFile != true else {
