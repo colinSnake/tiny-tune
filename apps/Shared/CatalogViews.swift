@@ -75,7 +75,7 @@ struct Catalog: View {
                 switch facet {
                 case .personal: EmptyView()
                 case .artists: ArtistList(artists: app.index.artists)
-                case .albums: AlbumGrid(albums: app.index.albums)
+                case .albums: AlbumGrid(albums: app.index.albums, artwork: app.index.displayArtwork(for:))
                 case .songs:
                     let list = songs
                     SongRows(app: app, tracks: list, playCollection: list, showSources: showSources)
@@ -370,6 +370,7 @@ struct ArtistList: View {
 
 struct AlbumGrid: View {
     let albums: [AlbumGroup]
+    let artwork: (AlbumGroup) -> URL?
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var columns: [GridItem] {
@@ -382,7 +383,7 @@ struct AlbumGrid: View {
             ForEach(albums) { album in
                 NavigationLink(value: Page.album(album.id)) {
                     VStack(alignment: .leading, spacing: 6) {
-                        ArtworkTile(artwork: album.artwork)
+                        ArtworkTile(artwork: artwork(album))
                         Text(album.title ?? String(localized: "Unknown album", bundle: AppLanguage.bundle, locale: AppLanguage.locale)).font(.body.weight(.medium)).foregroundStyle(TuneTheme.primary)
                         if album.showsArtistSubtitle {
                             Text(album.artist ?? String(localized: "Unknown artist", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
@@ -641,7 +642,7 @@ struct AlbumDetail: View {
         let artwork = album.artwork
         let artist = album.artist ?? String(localized: "Unknown artist", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
         CatalogScroll(currentTrackID: app.player.currentTrack(in: album.tracks)) {
-            GroupHeader(artwork: artwork, title: album.title ?? String(localized: "Unknown album", bundle: AppLanguage.bundle, locale: AppLanguage.locale),
+            GroupHeader(artwork: app.index.displayArtwork(for: album), title: album.title ?? String(localized: "Unknown album", bundle: AppLanguage.bundle, locale: AppLanguage.locale),
                         detail: album.showsArtistSubtitle ? artist : nil, app: app, tracks: album.tracks,
                         countSummary: groupCount(1, album.tracks.count), usesCompactPlayButton: true, allowsSongsHandoff: true)
             ForEach(discs.keys.sorted(), id: \.self) { disc in
@@ -845,7 +846,7 @@ struct SearchCatalog: View {
                 }
                 if !albums.isEmpty, scope == nil || scope == .albums {
                     section("Albums", count: albums.count)
-                    AlbumGrid(albums: albums)
+                    AlbumGrid(albums: albums, artwork: app.index.displayArtwork(for:))
                 }
             }
             .id(scope)

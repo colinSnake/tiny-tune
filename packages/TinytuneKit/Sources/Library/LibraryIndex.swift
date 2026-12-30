@@ -25,7 +25,10 @@ public struct ArtistGroup: Identifiable, Sendable {
     public let albums: [AlbumGroup]
     public let trackCount: Int
     public var tracks: [Track] { albums.flatMap(\.tracks) }
-    public var artwork: URL? { albums.lazy.compactMap(\.artwork).first }
+    public var artwork: URL? {
+        albums.lazy.compactMap(\.artwork).first
+            ?? albums.lazy.flatMap(\.tracks).compactMap { $0.artworkKey.flatMap(ArtworkCache.url(for:)) }.first
+    }
 }
 
 /// Browsing and search data for a single immutable library snapshot.
@@ -57,6 +60,7 @@ public struct LibraryIndex: Sendable {
     private let trackKeys: [[String]]
     private let artistKeys: [String?]
     private let albumKeys: [String?]
+    private let artworkByArtist: [String: URL]
 
     private struct PreparedSource: Sendable {
         let revision: UUID?
@@ -66,6 +70,7 @@ public struct LibraryIndex: Sendable {
 
     private struct PreparedAlbum: Sendable {
         let album: AlbumGroup
+        let directoryID: String
         let locationKey: String?
         let credits: [Credit]
     }
@@ -111,7 +116,7 @@ public struct LibraryIndex: Sendable {
     private static func prepare(_ input: [Track], name: String?, revision: UUID?, foldsQualityVariants: Bool,
                                 artistGrouping: ArtistGrouping) -> PreparedSource {
         let tracks = foldsQualityVariants ? foldingQualityCopies(in: input) : input
-        let grouped = Dictionary(grouping: tracks, by: albumID)
+        let grouped = Dictionary(grouping: tracks) { albumID($0, sourceName: name) }
         func artistFolderName(_ track: Track) -> String? {
             guard case .folder = artistGrouping else { return nil }
             let folders = track.path.albumDirectory.split(separator: "/").map(String.init)
@@ -129,13 +134,16 @@ public struct LibraryIndex: Sendable {
         }
         let albums = grouped.map { id, values -> PreparedAlbum in
             let ordered = values.sorted(by: MusicOrdering.byAlbumOrder)
-            let folderArtist = ordered.first.flatMap(artistFolderName)
+            let first = ordered[0]
+            let folderArtist = artistFolderName(first)
             // Without an artist folder, do not credit a compilation to a random performer.
             let names = ordered.compactMap(\.metadata.albumArtist)
             let artist = folderArtist ?? (Set(names.map(Self.key)).count == 1 ? names.first : nil)
-            let artwork = ordered.lazy.compactMap { $0.artworkKey.flatMap(ArtworkCache.url(for:)) }.first
-            let location = Self.location(name, path: values[0].path.albumDirectory)
-            let album = AlbumGroup(id: id, title: ordered.first?.metadata.album, artist: artist,
+            let title = first.metadata.album
+            let needsPlaceholder = first.path.isFlatArtistDirectory(sourceName: name) && title == nil
+            let artwork = needsPlaceholder ? nil : ordered.lazy.compactMap { $0.artworkKey.flatMap(ArtworkCache.url(for:)) }.first
+            let location = Self.location(name, path: first.path.albumDirectory)
+            let album = AlbumGroup(id: id, title: title, artist: artist,
                                    location: location.isEmpty ? nil : location, tracks: ordered, artwork: artwork)
             let credits: [Credit]
             if let folderArtist {
@@ -151,7 +159,8 @@ public struct LibraryIndex: Sendable {
                 }
                 credits = groups
             }
-            return .init(album: album, locationKey: album.location.map { Self.key($0) }, credits: credits)
+            return .init(album: album, directoryID: directoryID(first),
+                         locationKey: album.location.map { Self.key($0) }, credits: credits)
         }
         let keys = Dictionary(tracks.map { track in
             let metadata = track.metadata
@@ -166,17 +175,19 @@ public struct LibraryIndex: Sendable {
         self.foldsQualityVariants = foldsQualityVariants
         self.artistGrouping = artistGrouping
         let folderAlbums = prepared.values.flatMap(\.albums).sorted { $0.album.id < $1.album.id }
-        let withLocation = folderAlbums.compactMap { entry in entry.locationKey.map { ($0, entry.album.id) } }
+        let withLocation = folderAlbums.compactMap { entry in entry.locationKey.map { ($0, entry.directoryID) } }
         var suffixes: [String: Int] = [:]
-        for group in Dictionary(grouping: withLocation, by: { $0.0 }).values where group.count > 1 {
-            for (offset, entry) in group.enumerated() { suffixes[entry.1] = offset + 1 }
+        for group in Dictionary(grouping: withLocation, by: { $0.0 }).values {
+            let directories = Set(group.map { $0.1 }).sorted()
+            guard directories.count > 1 else { continue }
+            for (offset, directory) in directories.enumerated() { suffixes[directory] = offset + 1 }
         }
         var byArtist: [String: (name: String?, albums: [AlbumGroup])] = [:]
         var allAlbums: [AlbumGroup] = []
         allAlbums.reserveCapacity(folderAlbums.count)
         for entry in folderAlbums {
             let album = entry.album
-            let location = album.location.map { label in suffixes[album.id].map { "\(label) (\($0))" } ?? label }
+            let location = album.location.map { label in suffixes[entry.directoryID].map { "\(label) (\($0))" } ?? label }
             allAlbums.append(.init(id: album.id, title: album.title, artist: album.artist,
                                    location: location, tracks: album.tracks, artwork: album.artwork))
             for credit in entry.credits {
@@ -185,11 +196,16 @@ public struct LibraryIndex: Sendable {
                           tracks: credit.tracks, artwork: album.artwork))
             }
         }
-        artists = byArtist.map { id, group in
+        let artistGroups = byArtist.map { id, group in
             let sorted = group.albums.sorted { Self.namedBefore($0.title, $1.title, tie: $0.id < $1.id) }
             return ArtistGroup(id: id, name: group.name, albums: sorted,
                                trackCount: sorted.reduce(0) { $0 + $1.tracks.count })
         }.sorted { Self.namedBefore($0.name, $1.name, tie: $0.id < $1.id) }
+        artists = artistGroups
+        artworkByArtist = Dictionary(uniqueKeysWithValues: artistGroups.compactMap { group in
+            guard group.name != nil, let artwork = group.artwork else { return nil }
+            return (group.id, artwork)
+        })
         albums = allAlbums.sorted {
             Self.namedBefore($0.title, $1.title, tie: Self.namedBefore($0.artist, $1.artist, tie: $0.id < $1.id))
         }
@@ -206,6 +222,13 @@ public struct LibraryIndex: Sendable {
         trackKeys = keys
         artistKeys = artists.map { $0.name.map(MusicOrdering.key) }
         albumKeys = albums.map { $0.title.map(MusicOrdering.key) }
+    }
+
+    /// Used by album cards and headers. Song rows only inherit their own album's artwork.
+    public func displayArtwork(for album: AlbumGroup) -> URL? {
+        album.artwork
+            ?? album.tracks.lazy.compactMap { $0.artworkKey.flatMap(ArtworkCache.url(for:)) }.first
+            ?? album.artist.flatMap { artworkByArtist[Self.key($0)] }
     }
 
     public func search(_ query: Query) -> SearchResults {
@@ -258,9 +281,17 @@ public struct LibraryIndex: Sendable {
         }
     }
 
-    private static func albumID(_ track: Track) -> String {
+    private static func directoryID(_ track: Track) -> String {
         // Preserve exact source/path identity even when two directory names compare equal as Swift Strings.
         "\(track.rootID.uuidString):\(Data(track.path.albumDirectory.utf8).base64EncodedString())"
+    }
+
+    private static func albumID(_ track: Track, sourceName: String?) -> String {
+        let directory = directoryID(track)
+        guard track.path.isFlatArtistDirectory(sourceName: sourceName), let title = track.metadata.album else {
+            return directory
+        }
+        return directory + ":" + Data(title.utf8).base64EncodedString()
     }
 
     private static func key(_ value: String?) -> String { value.map { "name:\(MusicOrdering.key($0))" } ?? "unknown" }

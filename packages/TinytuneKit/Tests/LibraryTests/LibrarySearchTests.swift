@@ -177,14 +177,57 @@ extension LibrarySearchTests {
         let names = Dictionary(uniqueKeysWithValues: snapshot.sources.map { ($0.id, $0.name) })
         let index = LibraryIndex(tracks: snapshot.tracks, sourceNames: names, artistGrouping: .folder)
         let album = try XCTUnwrap(index.albums.first)
-        XCTAssertEqual(album.title, "Beyond")
+        XCTAssertEqual(album.title, "犹豫")
         XCTAssertEqual(album.artist, "Beyond")
-        XCTAssertFalse(album.showsArtistSubtitle)
+        XCTAssertTrue(album.showsArtistSubtitle)
         XCTAssertEqual(index.artists.compactMap(\.name), ["Beyond"])
         XCTAssertEqual(index.catalogTracks.first?.id, trackID)
         XCTAssertEqual(index.catalogTracks.first?.rootID, rootID)
         XCTAssertEqual(index.catalogTracks.first?.path, path)
         XCTAssertEqual(index.catalogTracks.first?.metadata.title, "自定义歌名")
+    }
+
+    func testFlatArtistFoldersSeparateTaggedAlbumsAndChooseCoverForDisplay() throws {
+        let root = UUID()
+        let coverKey = String(repeating: "a", count: 64)
+        let untaggedCoverKey = String(repeating: "b", count: 64)
+        func song(_ file: String, album: String?, source: String, cover: String? = nil) throws -> Track {
+            let path = try XCTUnwrap(RelativeAudioPath(file))
+            let tags = MusicTags(artist: "乐队", album: album)
+            return Track(rootID: root, path: path, metadata: .resolve(path, tags: tags, sourceName: source),
+                         duration: 10, artworkKey: cover)
+        }
+        for (prefix, source) in [("audio/", "Downloads"), ("", "audio")] {
+            let tracks = try [
+                song(prefix + "乐队/甲.mp3", album: "第一张", source: source, cover: coverKey),
+                song(prefix + "乐队/乙.mp3", album: "第一张", source: source),
+                song(prefix + "乐队/丙.mp3", album: "第二张", source: source),
+                song(prefix + "乐队/散曲.mp3", album: nil, source: source, cover: untaggedCoverKey),
+                song(prefix + "乐队/合辑/丁.mp3", album: "其他标签", source: source)
+            ]
+            let index = LibraryIndex(tracks: tracks, sourceNames: [root: source], artistGrouping: .folder)
+            XCTAssertEqual(index.artists.map(\.trackCount), [5])
+            XCTAssertEqual(Set(index.albums.compactMap(\.title)), ["第一张", "第二张", "合辑"])
+            let first = try XCTUnwrap(index.search(.init("第一张")).albums.first)
+            XCTAssertEqual(Set(first.tracks.map(\.id)), Set(tracks.prefix(2).map(\.id)))
+            XCTAssertEqual(index.displayArtwork(for: first)?.lastPathComponent, "\(coverKey).jpg")
+            let second = try XCTUnwrap(index.search(.init("第二张")).albums.first)
+            XCTAssertNil(second.artwork)
+            XCTAssertEqual(index.displayArtwork(for: second), first.artwork)
+            let untagged = try XCTUnwrap(index.albums.first { $0.title == nil })
+            XCTAssertEqual(untagged.tracks.map(\.id), [tracks[3].id])
+            XCTAssertNil(untagged.artwork)
+            XCTAssertEqual(first.location, untagged.location)
+            XCTAssertEqual(index.displayArtwork(for: untagged)?.lastPathComponent, "\(untaggedCoverKey).jpg")
+
+            let untaggedOnly = LibraryIndex(tracks: [tracks[3]], sourceNames: [root: source], artistGrouping: .folder)
+            let singleAlbum = try XCTUnwrap(untaggedOnly.albums.first)
+            XCTAssertNil(singleAlbum.artwork)
+            XCTAssertEqual(untaggedOnly.displayArtwork(for: singleAlbum), untaggedOnly.artists.first?.artwork)
+
+            let noCover = LibraryIndex(tracks: [tracks[2]], sourceNames: [root: source], artistGrouping: .folder)
+            XCTAssertNil(noCover.displayArtwork(for: try XCTUnwrap(noCover.albums.first)))
+        }
     }
 
     func testArtistFolderCombinesSoloAndDuetAcrossAlbumsWithoutChangingSongCredits() throws {

@@ -234,6 +234,10 @@ final class AudioRecord {
             album == directory && albumArtist == directory && artist != albumArtist
         var saved = storedTags
         if folderEcho { saved.albumArtist = nil }
+        if !hasOriginalTags, path.isFlatArtistDirectory(sourceName: sourceName),
+           saved.album == directory.split(separator: "/").last.map(String.init) {
+            saved.album = nil
+        }
         let automatic = TrackMetadata.resolve(path, tags: saved, sourceName: sourceName)
         let artist = state?.displayArtist ?? automatic.artist
         // An explicit album credit is separate from the performer shown on this song.

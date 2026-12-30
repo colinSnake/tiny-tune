@@ -8,6 +8,15 @@ public struct RelativeAudioPath: Hashable, Sendable, Codable {
     /// The album's relative directory, or an empty string for the source root.
     public var albumDirectory: String { catalogLocation.albumFolders.joined(separator: "/") }
 
+    /// Both selecting audio itself and selecting its parent can expose the flat artist layout.
+    public func isFlatArtistDirectory(sourceName: String?) -> Bool {
+        let folders = catalogLocation.albumFolders
+        if folders.first?.caseInsensitiveCompare("audio") == .orderedSame {
+            return folders.count == 2
+        }
+        return sourceName?.caseInsensitiveCompare("audio") == .orderedSame && folders.count == 1
+    }
+
     fileprivate var catalogLocation: (albumFolders: ArraySlice<String>, disc: Int?, file: String) {
         let parts = components
         let folders = parts.dropLast()
@@ -81,7 +90,9 @@ public struct TrackMetadata: Codable, Hashable, Sendable {
 
     public static func resolve(_ path: RelativeAudioPath, tags: MusicTags, sourceName: String? = nil) -> Self {
         let location = path.catalogLocation
-        let album = nonblank(location.albumFolders.last) ?? nonblank(sourceName)
+        let album = path.isFlatArtistDirectory(sourceName: sourceName)
+            ? readableTag(tags.album)
+            : nonblank(location.albumFolders.last) ?? nonblank(sourceName) ?? readableTag(tags.album)
         let wrapsAudio = location.albumFolders.first?.caseInsensitiveCompare("audio") == .orderedSame
         let artistFolders = wrapsAudio ? location.albumFolders.dropFirst() : location.albumFolders
         // A lone directory can be an album. Only treat it as an artist when its container
@@ -107,7 +118,7 @@ public struct TrackMetadata: Codable, Hashable, Sendable {
         let numberedStem = tagTitle.map { !$0.allSatisfy(\.isNumber) } == true &&
             stem.range(of: #"^[0-9]{2,3}$"#, options: .regularExpression) != nil ? positive(Int(stem)) : nil
         return .init(title: title, artist: artist, albumArtist: tagAlbumArtist ?? artist,
-                     album: album ?? readableTag(tags.album), track: trackPrefix?.number ?? positive(tags.track) ?? numberedStem,
+                     album: album, track: trackPrefix?.number ?? positive(tags.track) ?? numberedStem,
                      disc: location.disc ?? positive(tags.disc))
     }
 
