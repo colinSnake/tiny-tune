@@ -1765,6 +1765,25 @@ extension PlaybackResumeTests {
 
 }
 
+extension PlaybackResumeTests {
+    func testInterruptionCannotResumeOnChangedOutputOrAfterCancellation() {
+        var state = InterruptionResume()
+        let token = UUID()
+        for allowed in [true, false] {
+            state.begin(playing: true, generation: token, route: ["headset"])
+            XCTAssertEqual(state.finish(allowed: allowed, generation: token, route: ["headset"]), allowed)
+            XCTAssertFalse(state.finish(allowed: true, generation: token, route: ["headset"]))
+        }
+        state.begin(playing: true, generation: token, route: ["headset"])
+        XCTAssertFalse(state.finish(allowed: true, generation: token, route: ["speaker"]))
+        state.begin(playing: true, generation: token, route: ["headset"])
+        state.cancel()
+        XCTAssertFalse(state.finish(allowed: true, generation: token, route: ["headset"]))
+        state.begin(playing: true, generation: token, route: ["headset"])
+        XCTAssertFalse(state.finish(allowed: true, generation: UUID(), route: ["headset"]))
+    }
+}
+
 
 /// The artwork resolver is Sendable; count exactly which state changes consult it.
 private final class ArtworkResolverProbe: @unchecked Sendable {

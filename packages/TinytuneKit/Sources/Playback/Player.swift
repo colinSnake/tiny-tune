@@ -40,6 +40,7 @@ public final class Player {
     public private(set) var sleepTimer: SleepTimer?
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored public var onPlaybackStarted: ((UUID) -> Void)?
+    @ObservationIgnored private var interruption = InterruptionResume()
     public var exhaustedCandidates: Bool { retryDirection != nil }
     public var volume: Double = 1 { didSet { engine.volume = Float(max(0, min(1, volume))) } }
 
@@ -223,11 +224,15 @@ public final class Player {
         sessionObservers = [
             notifications.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
                 let kind = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-                if kind == AVAudioSession.InterruptionType.began.rawValue { Task { @MainActor in self?.pause() } }
+                let flags = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+                let reason = note.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+                MainActor.assumeIsolated {
+                    self?.handleInterruption(kind: kind, options: flags, reason: reason)
+                }
             },
             notifications.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
                 let reason = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-                Task { @MainActor in
+                MainActor.assumeIsolated {
                     if reason == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue {
                         self?.pause()
                     } else {
@@ -239,6 +244,23 @@ public final class Player {
         #endif
         publishSystemState()
     }
+
+    #if os(iOS)
+    private func handleInterruption(kind: UInt?, options: UInt, reason: UInt?) {
+        let route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.uid).sorted()
+        if kind == AVAudioSession.InterruptionType.began.rawValue {
+            let playing = phase == .playing && wantsSound &&
+                (reason == nil || reason == AVAudioSession.InterruptionReason.default.rawValue)
+            pause()
+            interruption.begin(playing: playing, generation: generation, route: route)
+        } else if kind == AVAudioSession.InterruptionType.ended.rawValue {
+            let permitted = AVAudioSession.InterruptionOptions(rawValue: options).contains(.shouldResume)
+            if interruption.finish(allowed: permitted, generation: generation, route: route), phase == .paused {
+                resume()
+            }
+        }
+    }
+    #endif
 
     public var canGoNext: Bool { queue.canAdvance(mode: repeatMode) }
     public var hasContext: Bool { current != nil || !upcoming.isEmpty }
@@ -468,6 +490,7 @@ public final class Player {
     public func toggle() { wantsSound ? pause() : resume() }
 
     public func pause() {
+        interruption.cancel()
         cancelNavigation()
         wantsSound = false
         engine.pause()
@@ -477,6 +500,7 @@ public final class Player {
     }
 
     public func resume() {
+        interruption.cancel()
         if phase == .loading { wantsSound = true; return }
         if let retryDirection {
             if navigate(retryDirection, sound: true) { return }
@@ -491,6 +515,7 @@ public final class Player {
     }
 
     public func seek(_ target: Double) {
+        interruption.cancel()
         guard seekingAvailable, target.isFinite else { return }
         let time = min(duration, max(target, 0))
         position = time
@@ -499,6 +524,7 @@ public final class Player {
     }
 
     public func seekAndResume(_ target: Double) {
+        interruption.cancel()
         guard seekingAvailable, target.isFinite else { return }
         let time = min(duration, max(target, 0))
         position = time
@@ -684,6 +710,7 @@ public final class Player {
     }
 
     private func clearItem() {
+        interruption.cancel()
         generation = UUID()
         seekRequest = nil
         opening?.cancel()
