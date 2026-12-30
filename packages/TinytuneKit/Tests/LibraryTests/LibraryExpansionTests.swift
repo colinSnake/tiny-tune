@@ -93,3 +93,39 @@ final class LibraryExpansionTests: XCTestCase {
         XCTAssertEqual(fresh?.cues.map(\.milliseconds), [2100])
     }
 }
+
+extension LibraryExpansionTests {
+    @MainActor
+    func testReadOnlyHealthChecksRealFilesAndLyricsOverride() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fixture = try XCTUnwrap(Bundle.module.url(forResource: "Numbered", withExtension: "m4a", subdirectory: "Fixtures"))
+        let original = try Data(contentsOf: fixture)
+        let file = root.appending(path: "A.m4a")
+        try original.write(to: file)
+        let source = try FolderAccess.prepare(root)
+        let store = try await LibraryStore.open(inMemory: true)
+        let library = try await store.confirm(AudioScanner.scanDirectory(root, source: source) { _ in })
+        let id = try XCTUnwrap(library.tracks.first?.id)
+        let lyrics = ImportedLyricsStore(directory: root.appending(path: "private"))
+        let first = try await LibraryHealth.inspect(library, lyrics: lyrics) { _ in }
+        XCTAssertEqual(first.checked, 1)
+        XCTAssertEqual(first.issues[.noLyrics]?.map(\.id), [id])
+        let sidecar = root.appending(path: "A.lrc")
+        try Data([0xFF, 0xFF]).write(to: sidecar)
+        let bad = try await LibraryHealth.inspect(library, lyrics: lyrics) { _ in }
+        XCTAssertEqual(bad.issues[.invalidLyrics]?.map(\.id), [id])
+        let candidate = root.appending(path: "B.lrc")
+        try Data("[00:00]测试".utf8).write(to: candidate)
+        try await lyrics.save(lyrics.prepareImport(from: candidate), for: id)
+        let valid = try await LibraryHealth.inspect(library, lyrics: lyrics) { _ in }
+        XCTAssertNil(valid.issues[.invalidLyrics])
+        XCTAssertNil(valid.issues[.noLyrics])
+        XCTAssertEqual(try Data(contentsOf: file), original)
+        XCTAssertEqual(try Data(contentsOf: sidecar), Data([0xFF, 0xFF]))
+        try Data("invalid".utf8).write(to: file, options: .atomic)
+        let damaged = try await LibraryHealth.inspect(library, lyrics: lyrics) { _ in }
+        XCTAssertEqual(damaged.issues[.unplayable]?.map(\.id), [id])
+    }
+}

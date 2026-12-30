@@ -459,6 +459,12 @@ public enum AudioScanner {
         return data as Data
     }
 
+    static func probeDuration(_ url: URL) async throws -> Double? {
+        _ = try localStamp(url)
+        do { return try await playableDuration(of: audioAsset(at: url)) }
+        catch InspectionError.unplayable { return nil }
+    }
+
     private static func audioAsset(at url: URL) -> AVURLAsset {
         // An unindexed VBR MP3 can have a substantially wrong estimated duration.
         // Leave other formats on the normal scanning path.

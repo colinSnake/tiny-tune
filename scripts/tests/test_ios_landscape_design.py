@@ -356,7 +356,7 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         player = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()
         self.assertIn('LibraryToolsMenu(app: app) { sourcePath.append($0) }', shell)
         self.assertIn('LibraryToolsMenu(app: app) { path.append($0) }', shell)
-        for route in ['.bluetoothLyrics', '.personal(.smart(kind))']:
+        for route in ['.bluetoothLyrics', '.personal(.smart(kind))', '.health']:
             self.assertIn('open(' + route + ')', tools)
         mode = player.split('private struct PlaybackModeButton:', 1)[1].split('private struct PlayButton:', 1)[0]
         for action in ['player.cyclePlaybackMode()', '.contextMenu', 'ShufflePreferences(app: app)']:

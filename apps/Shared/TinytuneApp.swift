@@ -657,6 +657,8 @@ private struct DestinationContent: View {
         case .bluetoothLyrics:
             BluetoothLyricsSettings(app: app)
         #endif
+        case .health:
+            browsingDetail { HealthView(app: app, showSources: sources) }
         case .player:
             #if os(iOS)
             NowPlayingView(app: app, showQueue: queue, showSources: sources)

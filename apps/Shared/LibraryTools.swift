@@ -74,6 +74,7 @@ struct LibraryToolsMenu: View {
                         .disabled(!app.listeningAvailable && kind != .added)
                 }
             }
+            Button("Library Health", systemImage: "waveform.badge.magnifyingglass") { open(.health) }
         } label: {
             Label("Library Tools", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }
@@ -139,3 +140,140 @@ struct BluetoothLyricsSettings: View {
     }
 }
 #endif
+
+private extension LibraryHealth.Issue {
+    @MainActor var title: String {
+        switch self {
+        case .duplicate: AppLanguage.text("Possible Duplicates")
+        case .missing: AppLanguage.text("Missing Files")
+        case .unplayable: AppLanguage.text("Damaged or Unsupported")
+        case .offline: AppLanguage.text("Temporarily Unavailable")
+        case .durationChanged: AppLanguage.text("Duration Changed")
+        case .noLyrics: AppLanguage.text("Missing Lyrics")
+        case .invalidLyrics: AppLanguage.text("Lyrics Issues")
+        case .noArtwork: AppLanguage.text("Missing Artwork")
+        case .metadata: AppLanguage.text("Review Tags")
+        }
+    }
+
+    var hint: LocalizedStringKey {
+        switch self {
+        case .duplicate: "These songs have the same title and artist and differ in length by at most one second. Listen first to check for live or alternate recordings."
+        case .missing, .unplayable, .offline: "Check the drive, files and access permissions, then rescan in Music Sources."
+        case .durationChanged: "The file duration differs from the library by more than 0.5 seconds. Check the file and rescan. This check leaves the library unchanged."
+        case .noLyrics, .invalidLyrics: "Use the lyrics menu in Now Playing to import or reload lyrics. Issues include unreadable lyrics and timestamps past the end of the song."
+        case .noArtwork: "No embedded artwork was found for this song."
+        case .metadata: "The artist may be missing or the name may be garbled. Use the song menu to edit display names."
+        }
+    }
+}
+
+struct HealthView: View {
+    let app: AppState
+    let showSources: () -> Void
+    @State private var request: UUID?
+    @State private var checked = 0
+    @State private var result: LibraryHealth?
+    @State private var issue = LibraryHealth.Issue.duplicate
+    @State private var selected: Track?
+    @State private var removal: Track?
+
+    var body: some View {
+        CatalogScroll {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Library Health").font(.title2.bold())
+                Text("Check audio, lyrics, artwork and tags without changing or deleting the original files.")
+                    .font(.subheadline).foregroundStyle(TuneTheme.secondary)
+                if request != nil {
+                    ProgressView(value: Double(checked), total: Double(max(1, app.snapshot.tracks.count)))
+                    HStack {
+                        Text("Checked \(checked) of \(app.snapshot.tracks.count)").monospacedDigit()
+                        Spacer()
+                        Button("Cancel Check") { request = nil }
+                    }
+                } else {
+                    Button(result == nil ? LocalizedStringKey("Start Check") : "Check Again") {
+                        result = nil
+                        checked = 0
+                        request = UUID()
+                    }.buttonStyle(.borderedProminent).disabled(!app.canImport)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding().tuneCard()
+            if let result {
+                let rows = result.issues[issue] ?? []
+                Picker("Results", selection: $issue) {
+                    ForEach(LibraryHealth.Issue.allCases, id: \.self) { kind in
+                        Text("\(kind.title) · \(result.issues[kind]?.count ?? 0)").tag(kind)
+                    }
+                }.pickerStyle(.menu)
+                Text(issue.hint).font(.subheadline).foregroundStyle(TuneTheme.secondary)
+                if [.missing, .offline, .unplayable, .durationChanged].contains(issue) {
+                    Button("View Music Sources", action: showSources)
+                }
+                if rows.isEmpty {
+                    Text("No issues in this category.").foregroundStyle(TuneTheme.secondary).padding()
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows) { track in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(track.metadata.title).font(.body.weight(.medium))
+                                    Text("\(track.displayArtist) · \(timeLabel(result.durations[track.id] ?? track.duration))")
+                                    if issue == .durationChanged { Text("Indexed duration: \(timeLabel(track.duration))") }
+                                    Text(app.trackLocation(track)).lineLimit(3).textSelection(.enabled)
+                                }.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+                                if app.tracksByID[track.id] != nil && ![.unplayable, .offline].contains(issue) {
+                                    Button { app.play(track, in: [track]) } label: {
+                                        Image(systemName: "play.circle").font(.title2).frame(width: 44, height: 44)
+                                    }.accessibilityLabel("Play")
+                                    Menu {
+                                        Button("Edit Display Names") { selected = track }
+                                        Button("Play Next") { app.enqueue(track, at: .next) }
+                                            .disabled(!app.player.hasContext || !app.player.canEnqueue(track.id))
+                                        if issue == .duplicate {
+                                            Divider()
+                                            Button("Remove from Library", role: .destructive) { removal = track }
+                                                .disabled(!app.canImport)
+                                        }
+                                    } label: { Image(systemName: "ellipsis.circle") }
+                                    .fixedSize().accessibilityLabel("Song Actions")
+                                }
+                            }.padding(12)
+                            Divider()
+                        }
+                    }.tuneCard()
+                }
+            }
+        }
+        .sheet(item: $selected) { TrackDisplayEditor(app: app, track: $0).environment(\.locale, AppLanguage.locale) }
+        .alert("Remove this song from the library?", isPresented: Binding(
+            get: { removal != nil }, set: { if !$0 { removal = nil } }
+        ), presenting: removal) { song in
+            Button("Cancel", role: .cancel) {}
+            Button("Remove", role: .destructive) {
+                if app.tracksByID[song.id] == song { app.remove(song) }
+            }
+        } message: { song in
+            Text("\(app.trackLocation(song))\nThe original file will stay. This removes the song from favorites and playlists and deletes its imported lyrics copy.")
+        }
+        .onChange(of: app.index.revision) { request = nil; result = nil; removal = nil }
+        .task(id: request) {
+            guard let id = request else { return }
+            let catalog = app.snapshot, lyrics = app.importedLyrics
+            let work = Task.detached(priority: .utility) {
+                try await LibraryHealth.inspect(catalog, lyrics: lyrics) { count in
+                    Task { @MainActor in
+                        if request == id { checked = max(checked, count) }
+                    }
+                }
+            }
+            let report = await withTaskCancellationHandler {
+                try? await work.value
+            } onCancel: { work.cancel() }
+            guard request == id, !Task.isCancelled else { return }
+            result = report
+            request = nil
+            issue = LibraryHealth.Issue.allCases.first { report?.issues[$0]?.isEmpty == false } ?? .duplicate
+        }
+    }
+}

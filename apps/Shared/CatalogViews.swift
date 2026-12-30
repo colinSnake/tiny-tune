@@ -16,7 +16,7 @@ enum Facet: String, CaseIterable, Identifiable {
 }
 
 enum Page: Hashable {
-    case artist(String), album(String), personal(PersonalList), player
+    case artist(String), album(String), personal(PersonalList), health, player
     #if os(iOS)
     case bluetoothLyrics
     #endif
@@ -542,7 +542,7 @@ struct SongRows: View {
     }
 }
 
-private struct TrackDisplayEditor: View {
+struct TrackDisplayEditor: View {
     let app: AppState
     let track: Track
     @Environment(\.dismiss) private var dismiss

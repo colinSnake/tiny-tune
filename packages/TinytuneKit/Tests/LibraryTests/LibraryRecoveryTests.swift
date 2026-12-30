@@ -69,4 +69,39 @@ final class LibraryRecoveryTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: url), bytes)
         print("Removal: cancel=\(afterCancel.tracks.count) confirmed=\(persisted.tracks.count) originalBytes=\(bytes.count) unchanged")
     }
+
+    @MainActor
+    func testHealthUsesLiveDurationAfterAudioReplacementWithoutRescanning() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: "track.wav"), lrc = root.appending(path: "track.lrc")
+        let text = Data("[00:01]First\n[00:08]Last\n".utf8)
+        try text.write(to: lrc)
+        let source = try FolderAccess.prepare(root)
+        let store = try await LibraryStore.open(inMemory: true)
+        let lyrics = ImportedLyricsStore(directory: root.appending(path: "private"))
+        for (before, after) in [(12, 2), (2, 12)] {
+            try silence(at: file, seconds: before)
+            let catalog = try await store.confirm(AudioScanner.scanDirectory(root, source: source) { _ in })
+            let track = try XCTUnwrap(catalog.tracks.first)
+            XCTAssertEqual(track.duration, Double(before), accuracy: 0.01)
+            let initial = try await LibraryHealth.inspect(catalog, lyrics: lyrics) { _ in }
+            XCTAssertEqual(initial.issues[.invalidLyrics]?.count ?? 0, before == 2 ? 1 : 0)
+            try silence(at: file, seconds: after)
+            let original = try Data(contentsOf: file)
+            let report = try await LibraryHealth.inspect(catalog, lyrics: lyrics) { _ in }
+            XCTAssertNil(report.issues[.offline])
+            XCTAssertTrue(report.issues[.unplayable, default: []].isEmpty)
+            XCTAssertNil(initial.issues[.durationChanged])
+            XCTAssertEqual(report.issues[.durationChanged]?.first?.id, track.id)
+            XCTAssertEqual(try XCTUnwrap(report.durations[track.id]), Double(after), accuracy: 0.01)
+            XCTAssertEqual(report.issues[.invalidLyrics]?.count ?? 0, after == 2 ? 1 : 0)
+            let stored = try await store.snapshot()
+            XCTAssertEqual(stored.tracks.first?.duration, track.duration)
+            XCTAssertEqual(try Data(contentsOf: file), original)
+            XCTAssertEqual(try Data(contentsOf: lrc), text)
+            print("Health: indexed=\(before)s file=\(after)s cue=8s invalid=\(report.issues[.invalidLyrics]?.count ?? 0)")
+        }
+    }
 }
