@@ -4,6 +4,19 @@ import Library
 import XCTest
 
 final class ListeningLibraryTests: XCTestCase {
+    func testMoveAcrossMissingSongsPreservesHiddenSlots() throws {
+        let ids = (0..<5).map { _ in UUID() }
+        var library = ListeningLibrary()
+        let list = try XCTUnwrap(library.create("Test"))
+        library.add(ids, to: list)
+        let visible = Set([ids[0], ids[3], ids[4]])
+        library.move(ids[3], in: list, by: -1, isVisible: visible.contains)
+        XCTAssertEqual(library.playlist(list)?.songIDs, [ids[3], ids[1], ids[2], ids[0], ids[4]])
+        XCTAssertEqual(library.playlist(list)?.songIDs.filter(visible.contains), [ids[3], ids[0], ids[4]])
+        library.move(ids[3], in: list, by: 1, isVisible: visible.contains)
+        XCTAssertEqual(library.playlist(list)?.songIDs, ids)
+    }
+
     func testListsRemainDistinctAndReconcileAfterRemoval() throws {
         let tracks = (0...2).map { number in
             let path = RelativeAudioPath("\(number).wav")!

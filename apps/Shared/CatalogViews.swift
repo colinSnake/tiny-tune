@@ -122,12 +122,8 @@ struct Catalog: View {
     private var songs: [Track] {
         switch order {
         case .title: app.index.catalogTracks
-        case .recent: app.index.catalogTracks.sorted { $0.dateAdded == $1.dateAdded ? MusicOrdering.byTitle($0, $1) : $0.dateAdded > $1.dateAdded }
-        case .artist: app.index.catalogTracks.sorted {
-            let a = $0.metadata.artist ?? "", b = $1.metadata.artist ?? ""
-            let compare = a.localizedStandardCompare(b)
-            return compare == .orderedSame ? MusicOrdering.byTitle($0, $1) : compare == .orderedAscending
-        }
+        case .recent: app.index.newestFirst
+        case .artist: app.index.byArtistName
         }
     }
 
@@ -445,10 +441,14 @@ struct SongRows: View {
                 FavoriteAction(app: app, song: track.id)
                 AddToPlaylistMenu(app: app, song: track.id, draft: $playlistDraft)
                 if let playlistID {
-                    Button("Move Up", systemImage: "arrow.up") { app.editListening { $0.move(track.id, in: playlistID, by: -1) } }
-                        .disabled(tracks.first?.id == track.id)
-                    Button("Move Down", systemImage: "arrow.down") { app.editListening { $0.move(track.id, in: playlistID, by: 1) } }
-                        .disabled(tracks.last?.id == track.id)
+                    Button("Move Up", systemImage: "arrow.up") {
+                        app.editListening { $0.move(track.id, in: playlistID, by: -1) { app.tracksByID[$0] != nil } }
+                    }
+                    .disabled(tracks.first?.id == track.id)
+                    Button("Move Down", systemImage: "arrow.down") {
+                        app.editListening { $0.move(track.id, in: playlistID, by: 1) { app.tracksByID[$0] != nil } }
+                    }
+                    .disabled(tracks.last?.id == track.id)
                     Button("Remove from Playlist", systemImage: "minus.circle") {
                         app.editListening { $0.remove(track.id, from: playlistID) }
                     }

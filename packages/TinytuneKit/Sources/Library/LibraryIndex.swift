@@ -57,6 +57,9 @@ public struct LibraryIndex: Sendable {
     public let artists: [ArtistGroup]
     public let albums: [AlbumGroup]
     public let catalogTracks: [Track]
+    public let performerKeys: [UUID: String]
+    public let byArtistName: [Track]
+    public let newestFirst: [Track]
     private let trackKeys: [[String]]
     private let artistKeys: [String?]
     private let albumKeys: [String?]
@@ -219,6 +222,17 @@ public struct LibraryIndex: Sendable {
             keys.append(key)
         }
         catalogTracks = tracks
+        // The app builds each immutable index off the main actor.
+        performerKeys = Dictionary(tracks.compactMap { track in
+            track.metadata.artist.map { (track.id, MusicOrdering.key($0)) }
+        }, uniquingKeysWith: { first, _ in first })
+        byArtistName = tracks.sorted {
+            let order = ($0.metadata.artist ?? "").localizedStandardCompare($1.metadata.artist ?? "")
+            return order == .orderedSame ? MusicOrdering.byTitle($0, $1) : order == .orderedAscending
+        }
+        newestFirst = tracks.sorted {
+            $0.dateAdded == $1.dateAdded ? MusicOrdering.byTitle($0, $1) : $0.dateAdded > $1.dateAdded
+        }
         trackKeys = keys
         artistKeys = artists.map { $0.name.map(MusicOrdering.key) }
         albumKeys = albums.map { $0.title.map(MusicOrdering.key) }
@@ -229,6 +243,24 @@ public struct LibraryIndex: Sendable {
         album.artwork
             ?? album.tracks.lazy.compactMap { $0.artworkKey.flatMap(ArtworkCache.url(for:)) }.first
             ?? album.artist.flatMap { artworkByArtist[Self.key($0)] }
+    }
+
+    /// The picker needs only song matches and must distinguish a full playlist from no matches.
+    public func playlistCandidates(matching query: Query, excluding ids: [UUID]) throws
+        -> (songs: [Track], hasAvailable: Bool) {
+        let excluded = Set(ids)
+        var hasAvailable = false
+        var songs: [Track] = []
+        for i in catalogTracks.indices {
+            if i.isMultiple(of: 128) { try Task.checkCancellation() }
+            let track = catalogTracks[i]
+            guard !excluded.contains(track.id) else { continue }
+            hasAvailable = true
+            if query.isEmpty || trackKeys[i].contains(where: { $0.contains(query.key) }) {
+                songs.append(track)
+            }
+        }
+        return (songs, hasAvailable)
     }
 
     public func search(_ query: Query) -> SearchResults {

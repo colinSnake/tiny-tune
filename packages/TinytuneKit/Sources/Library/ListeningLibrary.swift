@@ -68,12 +68,19 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         playlists[index].songIDs.removeAll { $0 == song }
     }
 
-    public mutating func move(_ song: UUID, in playlist: UUID, by offset: Int) {
-        guard offset == 1 || offset == -1,
+    public mutating func move(_ song: UUID, in playlist: UUID, by offset: Int,
+                              isVisible: (UUID) -> Bool = { _ in true }) {
+        guard offset == 1 || offset == -1, isVisible(song),
               let index = playlists.firstIndex(where: { $0.id == playlist }),
-              let row = playlists[index].songIDs.firstIndex(of: song),
-              playlists[index].songIDs.indices.contains(row + offset) else { return }
-        playlists[index].songIDs.swapAt(row, row + offset)
+              let row = playlists[index].songIDs.firstIndex(of: song) else { return }
+        var target = row + offset
+        while playlists[index].songIDs.indices.contains(target) {
+            if isVisible(playlists[index].songIDs[target]) {
+                playlists[index].songIDs.swapAt(row, target)
+                return
+            }
+            target += offset
+        }
     }
 
     /// A temporary offline, missing or damaged file still owns its ID.

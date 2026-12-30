@@ -415,11 +415,19 @@ private struct SongPicker: View {
     @State private var query = ""
     @State private var failed = false
 
+    private struct Request: Equatable {
+        let query: LibraryIndex.Query
+        let revision: UUID
+        let excluded: [UUID]
+    }
+
+    @State private var resolved: (request: Request, songs: [Track], hasAvailable: Bool)?
+
     var body: some View {
-        let existing = Set(playlist.songIDs)
-        let available = app.index.catalogTracks.filter { !existing.contains($0.id) }
-        let search = LibraryIndex.Query(query)
-        let results = search.isEmpty ? available : app.index.search(search).songs.filter { !existing.contains($0.id) }
+        let index = app.index
+        let request = Request(query: .init(query), revision: index.revision, excluded: playlist.songIDs)
+        let ready = resolved?.request == request
+        let results = ready ? resolved?.songs ?? [] : []
         NavigationStack {
             List(results) { song in
                 Button {
@@ -441,7 +449,8 @@ private struct SongPicker: View {
                 .accessibilityAddTraits(selection.contains(song.id) ? .isSelected : [])
             }
             .overlay {
-                if available.isEmpty { ContentUnavailableView("No more songs to add", systemImage: "music.note") }
+                if !ready { ProgressView("Searching…") }
+                else if resolved?.hasAvailable == false { ContentUnavailableView("No more songs to add", systemImage: "music.note") }
                 else if results.isEmpty { ContentUnavailableView.search(text: query) }
             }
             .navigationTitle(String(localized: "Add Songs", bundle: AppLanguage.bundle, locale: AppLanguage.locale))
@@ -450,15 +459,30 @@ private struct SongPicker: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add \(selection.count) songs") {
-                        let ids = available.map(\.id).filter(selection.contains)
+                        let ids = index.catalogTracks.compactMap { selection.contains($0.id) ? $0.id : nil }
                         if app.editListening({ $0.add(ids, to: playlist.id) }) { dismiss() }
                         else { failed = true }
-                    }.disabled(selection.isEmpty)
+                    }.disabled(selection.isEmpty || !ready)
                 }
             }
             .alert("Could not save changes to your lists.", isPresented: $failed) { Button("OK") {} }
         }
         .tint(TuneTheme.accent)
+        .task(id: request) {
+            guard !ready else { return }
+            if !request.query.isEmpty, resolved?.request.query != request.query {
+                do { try await Task.sleep(for: .milliseconds(150)) } catch { return }
+            }
+            let worker = Task.detached(priority: .userInitiated) {
+                try index.playlistCandidates(matching: request.query, excluding: request.excluded)
+            }
+            let result = await withTaskCancellationHandler {
+                try? await worker.value
+            } onCancel: { worker.cancel() }
+            guard !Task.isCancelled, let result, app.index.revision == request.revision,
+                  LibraryIndex.Query(query) == request.query else { return }
+            resolved = (request, result.songs, result.hasAvailable)
+        }
         #if os(macOS)
         .frame(width: 500, height: 460)
         #endif

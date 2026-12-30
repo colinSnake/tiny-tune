@@ -5,6 +5,24 @@ import XCTest
 
 @MainActor
 final class LibrarySearchTests: XCTestCase {
+    func testPlaylistCandidatesKeepCatalogOrderAndExcludeSavedSongs() throws {
+        let root = UUID()
+        let tracks = ["A", "B", "C"].map {
+            track(root, $0, artist: "Guest", albumArtist: nil, album: "Album", file: "\($0).wav")
+        }
+        let index = LibraryIndex(tracks: tracks)
+        for text in ["", "  ", "ＧＵＥＳＴ", "Album", "missing"] {
+            let query = LibraryIndex.Query(text)
+            let matches = try index.playlistCandidates(matching: query, excluding: [tracks[1].id, UUID()])
+            let expected = query.isEmpty ? tracks : index.search(query).songs
+            XCTAssertEqual(matches.songs, expected.filter { $0.id != tracks[1].id })
+            XCTAssertTrue(matches.hasAvailable)
+        }
+        let full = try index.playlistCandidates(matching: .init("Guest"), excluding: tracks.map(\.id))
+        XCTAssertFalse(full.hasAvailable)
+        XCTAssertTrue(full.songs.isEmpty)
+    }
+
     func testSearchKeepsIndependentFieldsAndCatalogOrder() throws {
         let root = UUID()
         let tracks = [
