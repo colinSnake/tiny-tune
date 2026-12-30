@@ -113,6 +113,7 @@ private struct PhoneShell: View {
     @State private var selectedTab: Tab = .library
     @State private var libraryPath: [Page] = []
     @State private var searchPath: [Page] = []
+    @State private var sourcePath: [Page] = []
     @State private var query = ""
     @State private var showsPlayer = false
     @State private var showsQueue = false
@@ -162,7 +163,7 @@ private struct PhoneShell: View {
             .tint(TuneTheme.accent)
             .tabItem { Label("Search", systemImage: "magnifyingglass") }.tag(Tab.search)
 
-            NavigationStack {
+            NavigationStack(path: $sourcePath) {
                 VStack(spacing: 0) {
                     if !app.snapshot.sources.isEmpty {
                         PhoneRootSummary(subtitle: Text("\(app.snapshot.sources.count) music folders"))
@@ -174,8 +175,16 @@ private struct PhoneShell: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbarBackground(.hidden, for: .navigationBar)
                 .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        LibraryToolsMenu(app: app) { sourcePath.append($0) }
+                            .font(.system(size: 20))
+                            .foregroundStyle(Color(uiColor: .label))
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .phonePlainToolbarBackground()
                     PhoneRootToolbar(canImport: app.canImport, add: { app.choose() })
                 }
+                .navigationDestination(for: Page.self, destination: destination)
             }
             .safeAreaInset(edge: .bottom, spacing: 0) { mini }
             .tint(TuneTheme.accent)
@@ -273,7 +282,10 @@ private struct PhoneShell: View {
             .toolbar(.visible, for: .navigationBar)
     }
 
-    private func showSources() { selectedTab = .sources }
+    private func showSources() {
+        sourcePath = []
+        selectedTab = .sources
+    }
 }
 
 /// Counts stay in the content area; all three tab titles use the native inline bar.
@@ -452,6 +464,9 @@ private struct MacShell: View {
                 .accessibilityIdentifier("open-floating-lyrics")
 
                 if !nowPlaying {
+                    if isShowingSources {
+                        LibraryToolsMenu(app: app) { path.append($0) }
+                    }
                     Button(action: showSources) {
                         Label {
                             Text("Music Sources")
@@ -638,6 +653,10 @@ private struct DestinationContent: View {
             }
         case .personal(let list):
             browsingDetail { PersonalSongs(app: app, list: list, showSources: sources) }
+        #if os(iOS)
+        case .bluetoothLyrics:
+            BluetoothLyricsSettings(app: app)
+        #endif
         case .player:
             #if os(iOS)
             NowPlayingView(app: app, showQueue: queue, showSources: sources)

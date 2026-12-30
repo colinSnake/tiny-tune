@@ -155,9 +155,28 @@ final class AppState {
         #endif
     }
 
+    var shuffleLimit = UserDefaults.standard.object(forKey: "shuffle.limit") as? Int ?? 100 {
+        didSet { UserDefaults.standard.set(shuffleLimit, forKey: "shuffle.limit") }
+    }
+    var varyArtists = UserDefaults.standard.object(forKey: "shuffle.artists") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(varyArtists, forKey: "shuffle.artists") }
+    }
+    var preferForgotten = UserDefaults.standard.bool(forKey: "shuffle.forgotten") {
+        didSet { UserDefaults.standard.set(preferForgotten, forKey: "shuffle.forgotten") }
+    }
+
     init(importedLyrics: ImportedLyricsStore = .init()) {
         self.importedLyrics = importedLyrics
         player.onTrackChange = { [weak self] in self?.invalidateLyricCache() }
+        player.recentTrackIDs = { [weak self] in
+            guard let self else { return [] }
+            return listening.shuffleHistory(limit: shuffleLimit)
+        }
+        player.shuffleHints = { [weak self] in
+            guard let self else { return .init() }
+            return ShuffleHints(artists: varyArtists ? index.performerKeys : [:],
+                                preferred: preferForgotten ? Set(listening.songs(in: .forgotten, index: index)) : [])
+        }
         player.onPlaybackStarted = { [weak self] id in
             self?.editListening { $0.recordPlayback(id) }
         }

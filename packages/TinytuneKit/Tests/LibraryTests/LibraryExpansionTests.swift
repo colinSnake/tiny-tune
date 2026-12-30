@@ -10,6 +10,37 @@ final class LibraryExpansionTests: XCTestCase {
               duration: duration, dateAdded: Date(timeIntervalSince1970: added))
     }
 
+    func testOldLibraryAndSmartLists() throws {
+        let tracks = [song("B", "C", 90, 80), song("A", "B"), song("C", "A")]
+        let index = LibraryIndex(tracks: tracks)
+        XCTAssertEqual(index.byArtistName.map(\.id), tracks.reversed().map(\.id))
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data(#"{"version":1,"favorites":[],"recent":[],"playlists":[]}"#.utf8).write(to: url)
+        var library = try ListeningLibrary.load(from: url)
+        let old = Date.now.addingTimeInterval(-31 * 86400)
+        let ids = tracks.map(\.id)
+        library.recordPlayback(ids[0], at: old)
+        library.recordPlayback(ids[0], at: old)
+        library.recordPlayback(ids[1])
+        library.setLyricOffset(500, for: ids[0])
+        try library.save(to: url)
+        library = try ListeningLibrary.load(from: url)
+        XCTAssertEqual(library.songs(in: .added, index: index).first, ids[0])
+        XCTAssertEqual(library.songs(in: .frequent, index: index), Array(ids.prefix(2)))
+        XCTAssertEqual(library.songs(in: .unplayed, index: index), [ids[2]])
+        XCTAssertEqual(library.songs(in: .forgotten, index: index), [ids[0]])
+        for _ in 0..<230 { library.recordPlayback(UUID()) }
+        XCTAssertEqual(library.shuffleHistory(limit: 200).count, 200)
+        XCTAssertEqual(library.shuffleHistory(limit: 50), Array(library.recent.prefix(50)))
+        library.clearRecent()
+        XCTAssertTrue(library.shuffleHistory(limit: 200).isEmpty)
+        XCTAssertNil(library.statistics)
+        XCTAssertEqual(library.lyricOffset(for: ids[0]), 500)
+        library.reconcile(with: .init())
+        XCTAssertEqual(library.lyricOffset(for: ids[0]), 0)
+    }
+
     @MainActor
     func testScanReuseRechecksScopeChangesAndCacheDamage() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

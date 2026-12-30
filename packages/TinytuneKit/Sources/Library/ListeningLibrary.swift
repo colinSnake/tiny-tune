@@ -1,3 +1,4 @@
+import Domain
 import Foundation
 
 /// Personal lists contain stable library IDs only. File names, audio and bookmarks stay in the catalog.
@@ -14,8 +15,19 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
     public private(set) var recent: [UUID] = []
     public private(set) var playlists: [Playlist] = []
 
+    // Optional fields keep pre-statistics version 1 files readable.
+    public struct Plays: Codable, Equatable, Sendable {
+        public fileprivate(set) var count: Int
+        public fileprivate(set) var last: Date
+    }
+    public private(set) var statistics: [UUID: Plays]?
+    private var recentWindow: [UUID]?
     private var lyricOffsets: [UUID: Int]?
     public init() { version = 1 }
+
+    public func shuffleHistory(limit: Int) -> [UUID] {
+        Array((recentWindow ?? recent).prefix(min(200, max(0, limit))))
+    }
 
     public func lyricOffset(for song: UUID) -> Int { lyricOffsets?[song] ?? 0 }
 
@@ -23,6 +35,29 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         if value == 0 { lyricOffsets?.removeValue(forKey: song); return }
         if lyricOffsets == nil { lyricOffsets = [:] }
         lyricOffsets?[song] = min(10_000, max(-10_000, value))
+    }
+
+    public enum SmartList: String, CaseIterable, Sendable {
+        case added, frequent, forgotten, unplayed
+    }
+
+    public func songs(in list: SmartList, index: LibraryIndex, now: Date = .now) -> [UUID] {
+        let plays = statistics ?? [:]
+        switch list {
+        case .added: return index.newestFirst.prefix(100).map(\.id)
+        case .unplayed:
+            let known = Set(recentWindow ?? recent)
+            return index.catalogTracks.map(\.id).filter { plays[$0] == nil && !known.contains($0) }
+        case .frequent, .forgotten:
+            let cutoff = now.addingTimeInterval(-30 * 86400)
+            return index.catalogTracks.compactMap { song -> (UUID, Plays)? in
+                guard let value = plays[song.id], list == .frequent || value.last < cutoff else { return nil }
+                return (song.id, value)
+            }.sorted { lhs, rhs in
+                if list == .forgotten { return lhs.1.last < rhs.1.last }
+                return lhs.1.count == rhs.1.count ? lhs.1.last > rhs.1.last : lhs.1.count > rhs.1.count
+            }.map { $0.0 }
+        }
     }
 
     public func playlist(_ id: UUID) -> Playlist? {
@@ -34,14 +69,25 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         else { favorites.insert(id, at: 0) }
     }
 
-    public mutating func recordPlayback(_ id: UUID) {
+    public mutating func recordPlayback(_ id: UUID, at date: Date = .now) {
+        if statistics == nil { statistics = [:] }
+        let count = statistics?[id]?.count ?? 0
+        statistics?[id] = Plays(count: count == Int.max ? count : count + 1, last: date)
         guard recent.first != id else { return }
+        var window = recentWindow ?? recent
+        window.removeAll { $0 == id }
+        window.insert(id, at: 0)
+        recentWindow = Array(window.prefix(200))
         recent.removeAll { $0 == id }
         recent.insert(id, at: 0)
         if recent.count > Self.recentLimit { recent.removeLast() }
     }
 
-    public mutating func clearRecent() { recent.removeAll() }
+    public mutating func clearRecent() {
+        recent.removeAll()
+        recentWindow = nil
+        statistics = nil
+    }
 
     public func acceptsName(_ name: String, excluding id: UUID? = nil) -> Bool {
         let key = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -97,7 +143,9 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         var existing = Set(library.tracks.map(\.id))
         existing.formUnion(library.missingTracks.map(\.id))
         existing.formUnion(library.unplayableTracks.map(\.id))
+        statistics = statistics?.filter { existing.contains($0.key) }
         lyricOffsets = lyricOffsets?.filter { existing.contains($0.key) }
+        recentWindow?.removeAll { !existing.contains($0) }
         favorites.removeAll { !existing.contains($0) }
         recent.removeAll { !existing.contains($0) }
         for index in playlists.indices { playlists[index].songIDs.removeAll { !existing.contains($0) } }
@@ -112,9 +160,11 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         do { data = try Data(contentsOf: url) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return .init() }
         let state = try JSONDecoder().decode(Self.self, from: data)
-        guard state.version == 1, state.lyricOffsets?.values.allSatisfy({ (-10_000...10_000).contains($0) }) != false, state.recent.count <= recentLimit,
+        guard state.version == 1, (state.recentWindow?.count ?? 0) <= 200,
+              state.statistics?.values.allSatisfy({ $0.count > 0 }) != false,
+              state.lyricOffsets?.values.allSatisfy({ (-10_000...10_000).contains($0) }) != false, state.recent.count <= recentLimit,
               Set(state.playlists.map(\.id)).count == state.playlists.count,
-              ([state.favorites, state.recent] + state.playlists.map(\.songIDs)).allSatisfy({ Set($0).count == $0.count })
+              ([state.favorites, state.recent, state.recentWindow ?? []] + state.playlists.map(\.songIDs)).allSatisfy({ Set($0).count == $0.count })
         else { throw CocoaError(.fileReadCorruptFile) }
         return state
     }

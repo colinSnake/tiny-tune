@@ -1910,6 +1910,29 @@ extension PlaybackResumeTests {
     }
 }
 
+extension PlaybackResumeTests {
+    @MainActor
+    func testPlayCountIsNotInflatedByPausingAndResuming() async throws {
+        let store = try tempStore()
+        let audio = try fixture(store, "counts")
+        let songs = try [track("A"), track("B")]
+        let player = Player(snapshotStore: store)
+        player.volume = 0
+        var counts: [UUID] = []
+        player.onPlaybackStarted = { counts.append($0) }
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        defer { player.pause() }
+        player.playAll(songs)
+        try await wait { player.phase == .playing }
+        player.pause()
+        player.resume()
+        XCTAssertEqual(counts, [songs[0].id])
+        player.next()
+        try await wait { player.phase == .playing && player.current == songs[1] }
+        XCTAssertEqual(counts, songs.map(\.id))
+    }
+}
+
 
 /// The artwork resolver is Sendable; count exactly which state changes consult it.
 private final class ArtworkResolverProbe: @unchecked Sendable {

@@ -15,7 +15,12 @@ enum Facet: String, CaseIterable, Identifiable {
     }
 }
 
-enum Page: Hashable { case artist(String), album(String), personal(PersonalList), player }
+enum Page: Hashable {
+    case artist(String), album(String), personal(PersonalList), player
+    #if os(iOS)
+    case bluetoothLyrics
+    #endif
+}
 
 struct Catalog: View {
     let app: AppState
@@ -408,6 +413,7 @@ struct SongRows: View {
     var albumArtwork: URL? = nil
     var allowsSongsHandoff = false
     var playlistID: UUID? = nil
+    var showsPlayCount = false
     #if os(macOS)
     @FocusState private var focused: UUID?
     #endif
@@ -431,7 +437,8 @@ struct SongRows: View {
     private func row(_ track: Track) -> some View {
         let play = { app.play(track, in: playCollection, allowsSongsHandoff: allowsSongsHandoff) }
         let state = state(for: track)
-        let content = TrackRowContent(title: track.metadata.title, artist: track.displayArtist, duration: timeLabel(track.duration),
+        let subtitle = showsPlayCount ? AppLanguage.text("\(track.displayArtist) · Plays: \(app.listening.statistics?[track.id]?.count ?? 0)") : track.displayArtist
+        let content = TrackRowContent(title: track.metadata.title, artist: subtitle, duration: timeLabel(track.duration),
                                       state: state?.title, artwork: track.artwork ?? albumArtwork, stateIcon: state?.icon)
         return rowInteraction(content, track: track, play: play)
             .contextMenu {

@@ -132,7 +132,7 @@ struct MiniPlayer: View {
 
     private var extras: some View {
         HStack(spacing: 8) {
-            PlaybackModeButton(player: player)
+            PlaybackModeButton(app: app)
             MacVolumeButton(player: player)
             PlayerIcon("Lyrics", symbol: "quote.bubble", action: toggleLyrics)
                 .accessibilityAddTraits(showsLyrics ? .isSelected : [])
@@ -630,7 +630,7 @@ struct NowPlayingView: View {
     }
 
     private var phonePlaybackMode: some View {
-        PlaybackModeButton(player: player, transportIconSize: phoneTransportIconSize)
+        PlaybackModeButton(app: app, transportIconSize: phoneTransportIconSize)
     }
 
     private var phoneQueue: some View {
@@ -645,7 +645,7 @@ struct NowPlayingView: View {
                 Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
                     .allowsHitTesting(false)
                     .frame(maxWidth: .infinity)
-                PlaybackModeButton(player: player).frame(maxWidth: .infinity)
+                PlaybackModeButton(app: app).frame(maxWidth: .infinity)
                 PlayerIcon("Previous Track", symbol: "backward.end.fill", size: 21) { player.previous() }
                     .disabled(player.current == nil).frame(maxWidth: .infinity)
             }
@@ -984,7 +984,8 @@ private final class MacDotSliderCell: NSSliderCell {
 #endif
 
 private struct PlaybackModeButton: View {
-    let player: Player
+    let app: AppState
+    private var player: Player { app.player }
     var transportIconSize: CGFloat? = nil
 
     private var isTransportIcon: Bool { transportIconSize != nil }
@@ -1026,6 +1027,9 @@ private struct PlaybackModeButton: View {
         .accessibilityValue(Text(title))
         .accessibilityHint("Cycles playback mode")
         .accessibilityIdentifier("playback-mode")
+        .contextMenu {
+            Section("Shuffle Preferences") { ShufflePreferences(app: app) }
+        }
         .help(Text(title))
     }
 }

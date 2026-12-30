@@ -44,6 +44,7 @@ public final class Player {
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored public var onPlaybackStarted: ((UUID) -> Void)?
     @ObservationIgnored public var shuffleHints: () -> ShuffleHints = { .init() }
+    @ObservationIgnored private var countedStart = false
     @ObservationIgnored private var interruption = InterruptionResume()
     @ObservationIgnored public var recentTrackIDs: () -> [UUID] = { [] }
     public var exhaustedCandidates: Bool { retryDirection != nil }
@@ -586,6 +587,7 @@ public final class Player {
     private func load(_ track: Track, from start: Double = 0) {
         resetNavigation()
         if sleepTimer == .trackEnd, current?.id != track.id { setSleepTimer(nil) }
+        countedStart = false
         current = track
         position = start
         duration = track.duration
@@ -657,6 +659,7 @@ public final class Player {
                     queue.setShuffle(mode == .shuffle, recent: recentTrackIDs(), hints: mode == .shuffle ? shuffleHints() : .init())
                 }
                 if sleepTimer == .trackEnd, current?.id != id { setSleepTimer(nil) }
+                countedStart = false
                 current = track
                 position = 0
                 duration = track.duration
@@ -693,7 +696,10 @@ public final class Player {
         engine.play()
         phase = .playing
         publishSystemState()
-        if let current { onPlaybackStarted?(current.id) }
+        if let current, !countedStart {
+            countedStart = true
+            onPlaybackStarted?(current.id)
+        }
     }
 
     private func mediaFailed() {

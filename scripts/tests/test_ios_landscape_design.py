@@ -340,6 +340,30 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIn('sortIconSize: CGFloat = 11', source)
         self.assertIn('Picker("Sort By", selection: $order)', mac)
 
+    def test_personal_library_keeps_shortcuts_and_playlists_only(self):
+        source = (ROOT / 'apps/Shared/ListeningViews.swift').read_text()
+        personal = source.split('struct PersonalLibrary: View', 1)[1].split('struct PersonalSongs:', 1)[0]
+        for item in ['link(.favorites', 'link(.recent', 'My Playlists', 'New Playlist',
+                     'ForEach(app.listening.playlists)', 'playlistActions(list)', 'textSize >= .xxLarge ? 1 : 2']:
+            self.assertIn(item, personal)
+        for removed in ['bluetoothLyrics', 'LibraryTools', 'ShufflePreferences', '.smart(', '.health', '.backup',
+                        'Create a playlist to collect songs', 'DisclosureGroup']:
+            self.assertNotIn(removed, personal)
+
+    def test_source_tools_and_shuffle_shortcuts_are_available_on_both_platforms(self):
+        shell = (ROOT / 'apps/Shared/TinytuneApp.swift').read_text()
+        tools = (ROOT / 'apps/Shared/LibraryTools.swift').read_text()
+        player = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()
+        self.assertIn('LibraryToolsMenu(app: app) { sourcePath.append($0) }', shell)
+        self.assertIn('LibraryToolsMenu(app: app) { path.append($0) }', shell)
+        for route in ['.bluetoothLyrics', '.personal(.smart(kind))']:
+            self.assertIn('open(' + route + ')', tools)
+        mode = player.split('private struct PlaybackModeButton:', 1)[1].split('private struct PlayButton:', 1)[0]
+        for action in ['player.cyclePlaybackMode()', '.contextMenu', 'ShufflePreferences(app: app)']:
+            self.assertIn(action, mode)
+        for binding in ['$app.shuffleLimit', '$app.varyArtists', '$app.preferForgotten']:
+            self.assertIn(binding, tools)
+
     def test_mac_floating_lyrics_icon_follows_the_page_background(self):
         shell = (ROOT / 'apps/Shared/TinytuneApp.swift').read_text()
         button = shell.split('openWindow(id: "floating-lyrics")', 1)[1].split(
@@ -433,7 +457,7 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertEqual(offsets, sorted(offsets))
         self.assertEqual(transport.count('size: phoneTransportIconSize'), 2)
         self.assertIn('private var phoneTransportIconSize: CGFloat { 22 }', player)
-        self.assertIn('PlaybackModeButton(player: player, transportIconSize: phoneTransportIconSize)', player)
+        self.assertIn('PlaybackModeButton(app: app, transportIconSize: phoneTransportIconSize)', player)
         self.assertIn('PlayerIcon("Queue", symbol: "music.note.list", size: phoneTransportIconSize)', player)
         mode = source.split('private struct PlaybackModeButton: View', 1)[1].split('private struct PlayButton:', 1)[0]
         self.assertIn('case .sequential: "list.number"', mode)

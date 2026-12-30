@@ -5,7 +5,7 @@ import Playback
 import SwiftUI
 
 enum PersonalList: Hashable {
-    case favorites, recent, playlist(UUID)
+    case favorites, recent, playlist(UUID), smart(ListeningLibrary.SmartList)
 }
 
 struct PlaylistDraft: Identifiable {
@@ -210,15 +210,19 @@ struct PersonalLibrary: View {
     var body: some View {
         CatalogScroll {
             #if os(iOS)
-            VStack(spacing: 0) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: textSize >= .xxLarge ? 1 : 2), spacing: 10) {
                 link(.favorites, name: "Favorites", symbol: "heart.fill", count: app.listening.favorites.count)
-                Divider().padding(.leading, 62)
                 link(.recent, name: "Recently Played", symbol: "clock.arrow.circlepath", count: app.listening.recent.count)
-            }.tuneCard()
-            bluetoothLyricsToggle
+            }
             #endif
             HStack {
-                Text("My Playlists").font(.headline).accessibilityAddTraits(.isHeader)
+                Text("My Playlists")
+                    #if os(macOS)
+                    .font(.title2.weight(.semibold))
+                    #else
+                    .font(.headline)
+                    #endif
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button { draft = PlaylistDraft() } label: {
                     Label("New Playlist", systemImage: "plus")
@@ -227,14 +231,7 @@ struct PersonalLibrary: View {
                 .buttonStyle(.plain).foregroundStyle(TuneTheme.accent)
                 .disabled(!app.listeningAvailable)
             }
-            if app.listening.playlists.isEmpty {
-                VStack(spacing: 12) {
-                    Image(systemName: "music.note.list").font(.largeTitle).foregroundStyle(TuneTheme.accent)
-                    Text("Create a playlist to collect songs for any occasion.")
-                        .font(.subheadline).multilineTextAlignment(.center).foregroundStyle(TuneTheme.secondary)
-                }
-                .frame(maxWidth: .infinity).padding(28).tuneCard()
-            } else {
+            if !app.listening.playlists.isEmpty {
                 LazyVStack(spacing: 0) {
                     ForEach(app.listening.playlists) { list in
                         HStack(spacing: 8) {
@@ -284,72 +281,24 @@ struct PersonalLibrary: View {
     }
 
     #if os(iOS)
-    private var bluetoothLyricsToggle: some View {
-        @Bindable var app = app
-        return VStack(alignment: .leading, spacing: 8) {
-            Toggle("Bluetooth Lyrics", isOn: $app.bluetoothLyricsEnabled)
-                .font(.body.weight(.medium))
-                .accessibilityIdentifier("bluetooth-lyrics")
-            if app.bluetoothLyricsEnabled {
-                Divider()
-                LabeledContent("Lyrics Field") {
-                    Picker("Lyrics Field", selection: $app.bluetoothDisplay.usesTitle) {
-                        Text("Artist Field").tag(false)
-                        Text("Title Field").tag(true)
-                    }.labelsHidden()
-                }
-                LabeledContent("Long Lines") {
-                    Picker("Long Lines", selection: $app.bluetoothDisplay.length) {
-                        Text("About 10 characters").tag(AppState.BluetoothDisplay.Length.short)
-                        Text("About 14 characters").tag(AppState.BluetoothDisplay.Length.standard)
-                        Text("Full Line").tag(AppState.BluetoothDisplay.Length.full)
-                    }.labelsHidden()
-                }
-                if let track = app.player.current { bluetoothTiming(for: track.id) }
-            }
-        }
-        .padding(14)
-        .tuneCard()
-    }
-
-    @ViewBuilder private func bluetoothTiming(for id: UUID) -> some View {
-        let delay = Binding<BluetoothLyricsDelay>(
-            get: { app.bluetoothDisplay.delays[id] ?? .original },
-            set: { app.bluetoothDisplay.delays[id] = $0 == .original ? nil : $0 }
-        )
-        let manual = Binding<Int>(
-            get: {
-                if case .milliseconds(let value) = delay.wrappedValue { return value }
-                return 500
-            },
-            set: { delay.wrappedValue = .milliseconds($0) }
-        )
-        LabeledContent("Timing for This Song") {
-            Picker("Timing for This Song", selection: delay) {
-                Text("Original Timing").tag(BluetoothLyricsDelay.original)
-                Text("Automatic Compensation").tag(BluetoothLyricsDelay.automatic)
-                Text("Manual Delay").tag(BluetoothLyricsDelay.milliseconds(manual.wrappedValue))
-            }.labelsHidden()
-        }
-        if case .milliseconds = delay.wrappedValue {
-            Stepper(value: manual, in: 100...3000, step: 100) {
-                Text("Delay by \(manual.wrappedValue) ms").monospacedDigit()
-            }
-        }
-    }
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private func link(_ list: PersonalList, name: LocalizedStringKey, symbol: String, count: Int) -> some View {
         NavigationLink(value: Page.personal(list)) {
-            HStack(spacing: 12) {
-                Image(systemName: symbol).foregroundStyle(TuneTheme.accent)
-                    .frame(width: 36, height: 36).background(TuneTheme.subtle, in: .rect(cornerRadius: 10))
-                Text(name).font(.body.weight(.medium))
-                Spacer()
-                Text(count, format: .number).monospacedDigit().foregroundStyle(TuneTheme.secondary)
-                Image(systemName: "chevron.right").font(.caption).foregroundStyle(TuneTheme.secondary)
+            HStack(spacing: 10) {
+                Image(systemName: symbol)
+                    .font(.title3.weight(.medium)).foregroundStyle(TuneTheme.accent)
+                    .frame(width: 36, height: 36).background(TuneTheme.subtle, in: .rect(cornerRadius: 11))
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(name).font(.body.weight(.medium))
+                    Text("\(count) songs").font(.subheadline.monospacedDigit()).foregroundStyle(TuneTheme.secondary)
+                }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12).contentShape(Rectangle()).tuneCard()
+        }
+        .buttonStyle(.plain)
     }
     #endif
 }
@@ -371,6 +320,7 @@ struct PersonalSongs: View {
         case .favorites: String(localized: "Favorites", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
         case .recent: String(localized: "Recently Played", bundle: AppLanguage.bundle, locale: AppLanguage.locale)
         case .playlist: playlist?.name ?? ""
+        case .smart(let kind): kind.displayName
         }
     }
 
@@ -379,6 +329,7 @@ struct PersonalSongs: View {
         case .favorites: app.listening.favorites
         case .recent: app.listening.recent
         case .playlist: playlist?.songIDs ?? []
+        case .smart(let kind): app.listening.songs(in: kind, index: app.index)
         }
     }
 
@@ -405,7 +356,7 @@ struct PersonalSongs: View {
                 Button { app.playAll(tracks) } label: { Label("Play All", systemImage: "play.fill") }
                     .buttonStyle(.borderedProminent)
                     .disabled(!tracks.contains { !app.unavailable.contains($0.rootID) })
-                SongRows(app: app, tracks: tracks, playCollection: tracks, showSources: showSources, playlistID: playlist?.id)
+                SongRows(app: app, tracks: tracks, playCollection: tracks, showSources: showSources, playlistID: playlist?.id, showsPlayCount: list == .smart(.frequent))
             } else if ids.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: list == .favorites ? "heart" : list == .recent ? "clock" : "music.note.list")
@@ -425,7 +376,7 @@ struct PersonalSongs: View {
         .alert("Clear Listening History?", isPresented: $clearing) {
             Button("Cancel", role: .cancel) {}
             Button("Clear History", role: .destructive) { app.editListening { $0.clearRecent() } }
-        } message: { Text("This only clears Recently Played on this device.") }
+        } message: { Text("This clears recent songs, shuffle history and play counts on this device. Your favorites and playlists will stay.") }
     }
 
     private var emptyHint: LocalizedStringKey {
@@ -433,6 +384,8 @@ struct PersonalSongs: View {
         case .favorites: "Tap the heart in Now Playing to save a song."
         case .recent: "Songs you play will appear here."
         case .playlist: "Use Add Songs to choose music from your library."
+        case .smart(.forgotten): "Songs you haven’t played in over 30 days will appear here."
+        case .smart: "No songs match this playlist yet."
         }
     }
 }
