@@ -81,6 +81,7 @@ final class AppState {
     private(set) var starting = true
     private(set) var storeFailure = false
     private(set) var unavailable = Set<UUID>()
+    private var sourceParents: [UUID: String] = [:]
     private var unreachableTrackID: UUID?
     private var mutatingLibrary = false
     var flow: ImportFlow?
@@ -245,6 +246,39 @@ final class AppState {
     }
     #endif
 
+    private func baseName(_ source: MusicSource) -> String {
+        #if os(iOS)
+        if FolderAccess.isLocalMusic(source) { return AppLanguage.text("Local Music Folder") }
+        #endif
+        return source.name
+    }
+
+    var sourceLabels: SourceLabels {
+        let names = Dictionary(uniqueKeysWithValues: snapshot.sources.map { ($0.id, baseName($0)) })
+        return SourceLabels(names: names, parents: sourceParents)
+    }
+
+    func sourceName(_ source: MusicSource) -> String {
+        sourceLabels[source.id] ?? baseName(source)
+    }
+
+    func trackLocation(_ track: Track) -> String {
+        guard let name = sourceLabels[track.rootID] else { return track.path.rawValue }
+        return name + " / " + track.path.rawValue
+    }
+
+    private func selectionName(_ url: URL, replacing target: MusicSource?) -> String {
+        let name = url.lastPathComponent
+        let duplicate = snapshot.sources.contains {
+            $0.id != target?.id && MusicOrdering.key(baseName($0)) == MusicOrdering.key(name)
+        }
+        let hint = duplicate ? SourceLabels.parent(of: url) : nil
+        let selected = hint.map { name + " · " + $0 } ?? name
+        guard let target else { return selected }
+        let existing = sourceName(target)
+        return existing == selected ? selected : existing + " → " + selected
+    }
+
     func choose(_ target: MusicSource? = nil) {
         guard canImport else { return }
         selectionTarget = target
@@ -261,7 +295,7 @@ final class AppState {
         selectionTarget = nil
         choosingFolder = false
         switch selection {
-        case .success(let url): begin(name: url.lastPathComponent, selected: url, saved: nil, target: target)
+        case .success(let url): begin(name: selectionName(url, replacing: target), selected: url, saved: nil, target: target)
         case .failure(let error):
             let ns = error as NSError
             guard ns.domain != NSCocoaErrorDomain || ns.code != NSUserCancelledError else { return }
@@ -271,12 +305,12 @@ final class AppState {
 
     func rescan(_ source: MusicSource) {
         guard canImport else { return }
-        begin(name: source.name, selected: nil, saved: source, target: nil)
+        begin(name: sourceName(source), selected: nil, saved: source, target: nil)
     }
 
     func restoreRemoved(in source: MusicSource) {
         guard canImport, snapshot.excludedCount(for: source.id) > 0 else { return }
-        begin(name: source.name, selected: nil, saved: source, target: nil, restoringRemoved: true)
+        begin(name: sourceName(source), selected: nil, saved: source, target: nil, restoringRemoved: true)
     }
 
     func selectRecovery(_ candidate: RecoveryCandidate, selected: Bool) {
@@ -483,6 +517,7 @@ final class AppState {
         let track = player.current
         let worker = Task.detached(priority: .utility) {
             var badSources = Set<UUID>()
+            var parents = [UUID: String]()
             var unreachableTrack: UUID?
             for source in sources {
                 guard !Task.isCancelled else { break }
@@ -490,17 +525,23 @@ final class AppState {
                     badSources.insert(source.id)
                     continue
                 }
+                #if os(iOS)
+                if !FolderAccess.isLocalMusic(source) { parents[source.id] = lease.parentLabel }
+                #else
+                parents[source.id] = lease.parentLabel
+                #endif
                 // Only test path metadata, never open or decode the audio on startup.
                 if let track, track.rootID == source.id, (try? lease.audioURL(for: track.path)) == nil {
                     unreachableTrack = track.id
                 }
                 withExtendedLifetime(lease) {}
             }
-            return (badSources, unreachableTrack)
+            return (badSources, unreachableTrack, parents)
         }
         health = Task {
-            let (badSources, unreachableTrack) = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            let (badSources, unreachableTrack, parents) = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard !Task.isCancelled else { return }
+            sourceParents = parents
             unavailable = badSources
             unreachableTrackID = unreachableTrack
         }
@@ -563,6 +604,9 @@ final class AppState {
     }
 
     private func publish(_ snapshot: LibrarySnapshot, index newIndex: LibraryIndex, updatedTracks: [Track]? = nil) {
+        let previous = Dictionary(uniqueKeysWithValues: self.snapshot.sources.map { ($0.id, $0.bookmark) })
+        let unchanged = Set(snapshot.sources.filter { previous[$0.id] == $0.bookmark }.map(\.id))
+        sourceParents = sourceParents.filter { unchanged.contains($0.key) }
         self.snapshot = snapshot
         index = newIndex
         tracksByID = Dictionary(uniqueKeysWithValues: snapshot.tracks.map { ($0.id, $0) })

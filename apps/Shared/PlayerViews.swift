@@ -1140,7 +1140,7 @@ private struct TrackLyricsPanel: View {
         .task(id: app.lyricsRevision) { await load() }
         .fileImporter(isPresented: $isPicking, allowedContentTypes: Self.lyricTypes, onCompletion: selectLyricsFile)
         .sheet(item: $pendingImport) { candidate in
-            LyricImportPreview(track: track, candidate: candidate, replacesExisting: isImported) {
+            LyricImportPreview(track: track, location: app.trackLocation(track), candidate: candidate, replacesExisting: isImported) {
                 try await app.saveLyrics(candidate, for: track)
             }
             .environment(\.locale, AppLanguage.locale)
@@ -1463,6 +1463,7 @@ private struct TrackLyricsPanel: View {
 
 private struct LyricImportPreview: View {
     let track: Track
+    let location: String
     let candidate: ImportedLyricsStore.Candidate
     let replacesExisting: Bool
     let save: () async throws -> Void
@@ -1481,7 +1482,7 @@ private struct LyricImportPreview: View {
                         Text("Attach lyrics to this song").font(.headline)
                         Text(track.metadata.title).font(.title3.bold())
                         Text(track.displayArtist)
-                        Text(track.path.rawValue).font(.caption).foregroundStyle(TuneTheme.secondary)
+                        Text(verbatim: location).font(.caption).foregroundStyle(TuneTheme.secondary)
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 8) {

@@ -580,7 +580,7 @@ private struct TrackDisplayEditor: View {
     private var fields: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Edit Display Names").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
-            Text(verbatim: track.path.rawValue).font(.caption).foregroundStyle(TuneTheme.secondary)
+            Text(verbatim: app.trackLocation(track)).font(.caption).foregroundStyle(TuneTheme.secondary)
             VStack(alignment: .leading, spacing: 8) {
                 Text("Song title").accessibilityHidden(true)
                 TextField("Song title", text: $title).textFieldStyle(.roundedBorder)

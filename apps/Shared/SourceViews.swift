@@ -412,6 +412,7 @@ extension View {
 struct RemovalConfirmation: View {
     let title: LocalizedStringKey
     let name: String
+    var explanation: LocalizedStringKey? = nil
     let cancel: () -> Void
     let confirm: () -> Void
     #if os(iOS)
@@ -449,6 +450,7 @@ struct RemovalConfirmation: View {
                     .foregroundStyle(TuneTheme.primary)
                     .accessibilityAddTraits(.isHeader)
                 Text(verbatim: name)
+                    .truncationMode(.middle)
                     .foregroundStyle(TuneTheme.secondary)
                     #if os(iOS)
                     .font(.system(size: phoneBodySize))
@@ -458,6 +460,11 @@ struct RemovalConfirmation: View {
                     .lineLimit(2)
                     .help(name)
                     #endif
+                if let explanation {
+                    Text(explanation)
+                        .font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
             ViewThatFits(in: .horizontal) {
@@ -509,7 +516,7 @@ struct RemovalConfirmation: View {
 
 struct SourcesView: View {
     let app: AppState
-    @State private var pendingRemoval: UUID?
+    @State private var removal = SourceRemovalPrompt()
 
     var body: some View {
         #if os(iOS)
@@ -594,58 +601,69 @@ struct SourcesView: View {
     }
     #endif
 
-    @ViewBuilder private func sourceCard(_ source: MusicSource) -> some View {
+    private func requestRemoval(_ source: MusicSource) {
+        guard app.canImport else { return }
+        removal.request(source.id, in: app.snapshot)
+    }
+
+    private func sourceCard(_ source: MusicSource) -> some View {
         let unavailable = app.unavailable.contains(source.id)
+        let name = app.sourceName(source)
         #if os(iOS)
-        phoneSourceCard(source, unavailable: unavailable)
+        let card = phoneSourceCard(source, name: name, unavailable: unavailable)
+        let anchor = UnitPoint.center
         #else
-        desktopSourceCard(source, unavailable: unavailable)
+        let card = desktopSourceCard(source, name: name, unavailable: unavailable)
+        let anchor = UnitPoint.trailing
         #endif
+        return card.removalPopover(isPresented: Binding(
+            get: { removal.sourceID == source.id },
+            set: { if !$0, removal.sourceID == source.id { removal.cancel() } }
+        ), anchor: anchor) {
+            RemovalConfirmation(title: "Remove Source?", name: name,
+                explanation: "Removing this source will remove \(removal.songCount) songs from your library, favorites and playlists, along with their imported lyrics. The original files will stay.") {
+                removal.cancel()
+            } confirm: {
+                guard let source = removal.confirm(source.id, in: app.snapshot) else { return }
+                app.remove(source)
+            }
+        }
     }
 
     #if os(iOS)
-    private func phoneSourceCard(_ source: MusicSource, unavailable: Bool) -> some View {
+    private func phoneSourceCard(_ source: MusicSource, name: String, unavailable: Bool) -> some View {
         let local = FolderAccess.isLocalMusic(source)
-        return VStack(alignment: .leading, spacing: 5) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 5) {
-                    (local ? Text("Local Music Folder") : Text(verbatim: source.name))
-                        .font(.headline)
-                        .foregroundStyle(TuneTheme.primary)
-                        .lineLimit(textSize.isAccessibilitySize ? nil : 2)
-                    sourceMetadata(source, showFolderLabel: !local)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 8)
-                Button { phoneActionsSource = source.id } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(minWidth: 44, minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(TuneTheme.accent)
-                .accessibilityLabel("Source Actions")
-                .disabled(!app.canImport)
-                .phonePopover(isPresented: Binding(get: { phoneActionsSource == source.id }, set: { presented in
-                    if presented { phoneActionsSource = source.id }
-                    else if phoneActionsSource == source.id { phoneActionsSource = nil }
-                })) {
-                    PhoneSourceActionsPopover(
-                        canImport: app.canImport,
-                        showsRescan: !unavailable || local,
-                        showsReauthorize: !local,
-                        showsRestore: !unavailable && app.snapshot.excludedCount(for: source.id) > 0,
-                        close: { phoneActionsSource = nil },
-                        onSelect: { performPhoneSourceAction($0, source: source) }
-                    )
-                }
+        return HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(verbatim: name).truncationMode(.middle)
+                    .font(.headline)
+                    .foregroundStyle(TuneTheme.primary)
+                    .lineLimit(textSize.isAccessibilitySize ? nil : 2)
+                sourceMetadata(source, showFolderLabel: !local)
             }
-            if local {
-                Button("Rescan Folder", systemImage: "arrow.clockwise") { app.scanLocalMusic() }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
-                    .disabled(!app.canImport)
-                    .accessibilityIdentifier("rescan-local-music")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 8)
+            Button { phoneActionsSource = source.id } label: {
+                Image(systemName: "ellipsis")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(TuneTheme.accent)
+            .accessibilityLabel("Source Actions")
+            .disabled(!app.canImport)
+            .phonePopover(isPresented: Binding(get: { phoneActionsSource == source.id }, set: { presented in
+                if presented { phoneActionsSource = source.id }
+                else if phoneActionsSource == source.id { phoneActionsSource = nil }
+            })) {
+                PhoneSourceActionsPopover(
+                    canImport: app.canImport,
+                    showsRescan: canRescan(source, unavailable: unavailable),
+                    showsReauthorize: !local,
+                    showsRestore: !unavailable && app.snapshot.excludedCount(for: source.id) > 0,
+                    close: { phoneActionsSource = nil },
+                    onSelect: { performPhoneSourceAction($0, source: source) }
+                )
             }
         }
         .padding(.horizontal, 16)
@@ -655,7 +673,7 @@ struct SourcesView: View {
     }
 
     #else
-    private func desktopSourceCard(_ source: MusicSource, unavailable: Bool) -> some View {
+    private func desktopSourceCard(_ source: MusicSource, name: String, unavailable: Bool) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "folder")
                 .foregroundStyle(TuneTheme.accent)
@@ -663,7 +681,7 @@ struct SourcesView: View {
                 .background(TuneTheme.subtle, in: .rect(cornerRadius: 8))
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(source.name).font(.headline).foregroundStyle(TuneTheme.primary).lineLimit(2)
+                Text(verbatim: name).truncationMode(.middle).font(.headline).foregroundStyle(TuneTheme.primary).lineLimit(2)
                 sourceMetadata(source)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -675,26 +693,25 @@ struct SourcesView: View {
         .tuneCard()
         .contentShape(.rect(cornerRadius: 16))
         .contextMenu { sourceMenu(source, unavailable: unavailable) }
-        .removalPopover(isPresented: Binding(get: { pendingRemoval == source.id }, set: { if !$0, pendingRemoval == source.id { pendingRemoval = nil } }),
-                        anchor: .trailing) {
-            RemovalConfirmation(title: "Remove Source?", name: source.name) {
-                pendingRemoval = nil
-            } confirm: {
-                pendingRemoval = nil
-                app.remove(source)
-            }
-        }
     }
     #endif
 
+    private func canRescan(_ source: MusicSource, unavailable: Bool) -> Bool {
+        #if os(iOS)
+        !unavailable || FolderAccess.isLocalMusic(source)
+        #else
+        !unavailable
+        #endif
+    }
+
     @ViewBuilder private func sourceMenu(_ source: MusicSource, unavailable: Bool) -> some View {
-        if !unavailable {
+        if canRescan(source, unavailable: unavailable) {
             Button("Rescan Folder", systemImage: "arrow.clockwise") { app.rescan(source) }
                 .disabled(!app.canImport)
-            if app.snapshot.excludedCount(for: source.id) > 0 {
-                Button("Restore Removed Songs", systemImage: "arrow.uturn.backward") { app.restoreRemoved(in: source) }
-                    .disabled(!app.canImport)
-            }
+        }
+        if !unavailable && app.snapshot.excludedCount(for: source.id) > 0 {
+            Button("Restore Removed Songs", systemImage: "arrow.uturn.backward") { app.restoreRemoved(in: source) }
+                .disabled(!app.canImport)
         }
         #if os(iOS)
         if !FolderAccess.isLocalMusic(source) { chooseAgain(source) }
@@ -702,13 +719,8 @@ struct SourcesView: View {
         chooseAgain(source)
         #endif
         Divider()
-        #if os(iOS)
-        Button("Remove Source", systemImage: "trash", role: .destructive) { app.remove(source) }
+        Button("Remove Source", systemImage: "trash", role: .destructive) { requestRemoval(source) }
             .disabled(!app.canImport)
-        #else
-        Button("Remove Source", systemImage: "trash", role: .destructive) { pendingRemoval = source.id }
-            .disabled(!app.canImport)
-        #endif
     }
 
     private func chooseAgain(_ source: MusicSource) -> some View {
@@ -723,7 +735,7 @@ struct SourcesView: View {
         case .rescan: app.rescan(source)
         case .reauthorize: app.choose(source)
         case .restore: app.restoreRemoved(in: source)
-        case .remove: app.remove(source)
+        case .remove: requestRemoval(source)
         }
     }
     #endif
@@ -781,16 +793,11 @@ struct SourcesView: View {
                     Button { app.choose(source) } label: { icon("arrow.triangle.2.circlepath", inset: .leading) }
                         .buttonStyle(.plain)
                 }
-            } else {
-                SourceCardAction("Rescan Folder") {
-                    Button { app.rescan(source) } label: { icon("arrow.clockwise", inset: .leading) }
-                        .buttonStyle(.plain)
-                }
             }
             SourceCardAction("Source Actions") {
                 Menu {
                     sourceMenu(source, unavailable: unavailable)
-                } label: { icon("ellipsis", inset: .trailing) }
+                } label: { icon("ellipsis", inset: unavailable ? .trailing : []) }
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
@@ -854,7 +861,7 @@ private struct PhoneSourceActionsPopover: View {
         .onDisappear {
             guard let selectedAction else { return }
             self.selectedAction = nil
-            // Run the removal or picker action after the anchored menu is gone.
+            // Present the next dialog only after the anchored menu is gone.
             Task { @MainActor in onSelect(selectedAction) }
         }
     }

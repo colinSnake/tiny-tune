@@ -199,7 +199,9 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIs(info['LSSupportsOpeningDocumentsInPlace'], True)
         source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
         self.assertIn('accessibilityIdentifier("scan-local-music")', source)
-        self.assertIn('accessibilityIdentifier("rescan-local-music")', source)
+        self.assertNotIn('accessibilityIdentifier("rescan-local-music")', source)
+        self.assertIn('showsRescan: canRescan(source, unavailable: unavailable)', source)
+        self.assertIn('!unavailable || FolderAccess.isLocalMusic(source)', source)
         self.assertIn('showsReauthorize: !local', source)
         state = (ROOT / 'apps/Shared/AppState.swift').read_text()
         self.assertIn('report.canAutoConfirm(', state)
@@ -215,6 +217,22 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIn('content().phoneLibraryBackground(.browsing)', helper)
         self.assertNotIn('phoneLibraryBackground', player)
         self.assertIn('.background(TuneTheme.canvas)', player)
+
+    def test_existing_folders_offer_rescan_only_in_menus(self):
+        source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
+        cards = source.split('private func phoneSourceCard', 1)[1].split('private func canRescan', 1)[0]
+        desktop = source.split('private func sourceActions(', 1)[1].split('private func icon(', 1)[0]
+        for surface in [cards, desktop]:
+            for inline in ['"Rescan Folder"', 'app.scanLocalMusic()', 'app.rescan(source)', '"arrow.clockwise"']:
+                self.assertNotIn(inline, surface)
+        self.assertEqual(cards.count('.contextMenu { sourceMenu('), 2)
+        self.assertIn('sourceMenu(source, unavailable: unavailable)', desktop)
+        self.assertIn('SourceCardAction("Choose Folder Again")', desktop)
+        menu = source.split('private func sourceMenu(', 1)[1].split('private func chooseAgain', 1)[0]
+        self.assertIn('if canRescan(source, unavailable: unavailable)', menu)
+        self.assertIn('Button("Rescan Folder"', menu)
+        self.assertIn('app.rescan(source)', menu)
+        self.assertIn('if showsRescan { GridRow { row(.rescan) } }', source)
 
     def test_phone_sources_keep_maintenance_in_menu(self):
         source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
@@ -272,13 +290,19 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIn('.phonePopover(isPresented:', catalog)
         self.assertIn('.phonePopover(isPresented:', player)
 
-    def test_ios_source_removal_does_not_present_confirmation(self):
-        source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
-        phone = source.split('private func phoneSourceCard', 1)[1].split('private func desktopSourceCard', 1)[0]
-        self.assertNotIn('removalPopover', phone)
+    def test_source_removal_requires_confirmation_for_context_menu_and_phone_popover(self):
+        source = (ROOT / 'apps/Shared/SourceViews.swift').read_text().split('struct SourcesView:', 1)[1]
+        menu = source.split('private func sourceMenu(', 1)[1].split('private func chooseAgain', 1)[0]
         routing = source.split('private func performPhoneSourceAction', 1)[1].split('#endif', 1)[0]
-        self.assertIn('case .remove: app.remove(source)', routing)
-        self.assertNotIn('pendingRemoval = source.id', routing)
+        for entry in [menu, routing]:
+            self.assertNotIn('app.remove(', entry)
+            self.assertIn('requestRemoval(source)', entry)
+        self.assertEqual(source.count('app.remove('), 1)
+        shared = source.split('private func sourceCard(', 1)[1].split('private func phoneSourceCard', 1)[0]
+        for token in ['.removalPopover(', 'RemovalConfirmation(title: "Remove Source?"', 'removal.songCount',
+                      'removal.cancel()', 'removal.confirm(', 'app.remove(source)']:
+            self.assertIn(token, shared)
+        self.assertLess(shared.index('removal.confirm('), shared.index('app.remove(source)'))
 
     def test_lyrics_preview_and_timeline_seek_then_resume(self):
         player = (ROOT / 'apps/Shared/PlayerViews.swift').read_text()
@@ -325,7 +349,7 @@ class IOSLandscapeDesignTests(unittest.TestCase):
                          'case .importFile: isPicking = true', 'case .remove: confirmsRemoval = true']:
             self.assertIn(contract, menu)
 
-    def test_phone_source_actions_close_before_handoff_and_remove_immediately(self):
+    def test_phone_source_actions_close_before_handoff_and_confirmation(self):
         source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
         popup = source.split('private struct PhoneSourceActionsPopover', 1)[-1].split('private struct SourceCardAction', 1)[0]
         self.assertIn('selectedAction = action', popup)
@@ -335,9 +359,9 @@ class IOSLandscapeDesignTests(unittest.TestCase):
         self.assertIn('onSelect(selectedAction)', popup)
         routing = source.split('private func performPhoneSourceAction', 1)[-1].split('#endif', 1)[0]
         for contract in ['app.rescan(source)', 'app.choose(source)', 'app.restoreRemoved(in: source)',
-                         'case .remove: app.remove(source)']:
+                         'case .remove: requestRemoval(source)']:
             self.assertIn(contract, routing)
-        self.assertNotIn('pendingRemoval = source.id', routing)
+        self.assertNotIn('app.remove(', routing)
 
     def test_phone_source_authorization_only_appears_in_more_menu(self):
         source = (ROOT / 'apps/Shared/SourceViews.swift').read_text()
