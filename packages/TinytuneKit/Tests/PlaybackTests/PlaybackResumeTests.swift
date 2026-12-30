@@ -1289,6 +1289,28 @@ final class PlaybackResumeTests: XCTestCase {
         XCTAssertEqual(calls, [songs[0].id])
     }
 
+    func testProgressOnlyWritesAndInvalidationAcrossQueueRevisions() throws {
+        let store = try tempStore()
+        let queue = PlaybackQueue(ids: (0..<5000).map { _ in UUID() })
+        let first = try store.save(.init(queue: queue, position: 2, repeatMode: .off))
+        let original = try Data(contentsOf: store.url)
+        let second = try store.save(.init(queue: queue, position: 19, repeatMode: .off), replacing: first)
+        XCTAssertEqual(try Data(contentsOf: store.url), original)
+        let progress = try Data(contentsOf: store.progressURL)
+        XCTAssertLessThan(progress.count, 128)
+        XCTAssertEqual(try store.load(), second)
+        let third = try store.save(.init(queue: queue, position: 0, repeatMode: .one), replacing: second)
+        try progress.write(to: store.progressURL)
+        XCTAssertEqual(try store.load(), third)
+        try Data("broken".utf8).write(to: store.progressURL)
+        XCTAssertEqual(try store.load(), third)
+        try FileManager.default.removeItem(at: store.progressURL)
+        try FileManager.default.createDirectory(at: store.progressURL, withIntermediateDirectories: false)
+        let fallback = try store.save(.init(queue: queue, position: 6, repeatMode: .one), replacing: third)
+        XCTAssertEqual(try store.load(), fallback)
+        XCTAssertEqual(try JSONDecoder().decode(PlaybackSnapshot.self, from: Data(contentsOf: store.url)).position, 6)
+    }
+
     func testV2RejectsQueueWithInvalidFutureOrHistory() throws {
         let store = try tempStore()
         let a = UUID(), b = UUID(), outside = UUID()

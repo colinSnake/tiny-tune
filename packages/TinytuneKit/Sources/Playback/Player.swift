@@ -140,7 +140,7 @@ public final class Player {
                                      songsHandoff: songsHandoff?.checkpoint)
         guard saved != lastSaved else { return }
         // Persistence is best-effort: a write failure must not interrupt playback.
-        if (try? snapshotStore.save(saved)) != nil { lastSaved = saved }
+        if let written = try? snapshotStore.save(saved, replacing: lastSaved) { lastSaved = written }
     }
 
     public func configure(resolver: @escaping Resolver) { self.resolver = resolver }

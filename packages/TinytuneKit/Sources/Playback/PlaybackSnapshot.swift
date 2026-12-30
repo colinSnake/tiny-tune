@@ -5,7 +5,8 @@ struct PlaybackSnapshot: Codable, Equatable {
     private static let supportedVersion = 2
 
     let queue: PlaybackQueue
-    let position: Double
+    fileprivate(set) var position: Double
+    fileprivate var revision: UUID?
     let repeatMode: RepeatMode
     let ended: Bool
     let songsHandoff: SongsHandoff?
@@ -15,7 +16,7 @@ struct PlaybackSnapshot: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case version, queue, ids, currentID, position, repeatMode, ended, songsHandoff
+        case version, queue, ids, currentID, position, repeatMode, ended, songsHandoff, revision
     }
 
     init(queue: PlaybackQueue, position: Double, repeatMode: RepeatMode, ended: Bool = false,
@@ -40,6 +41,7 @@ struct PlaybackSnapshot: Codable, Equatable {
             queue = legacy
         case Self.supportedVersion:
             queue = try values.decode(PlaybackQueue.self, forKey: .queue)
+            revision = try values.decodeIfPresent(UUID.self, forKey: .revision)
         default:
             throw DecodingError.dataCorruptedError(forKey: .version, in: values, debugDescription: "Unsupported checkpoint version")
         }
@@ -53,10 +55,19 @@ struct PlaybackSnapshot: Codable, Equatable {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(Self.supportedVersion, forKey: .version)
         try values.encode(queue, forKey: .queue)
+        try values.encodeIfPresent(revision, forKey: .revision)
         try values.encode(position, forKey: .position)
         try values.encode(repeatMode, forKey: .repeatMode)
         try values.encode(ended, forKey: .ended)
         try values.encodeIfPresent(songsHandoff, forKey: .songsHandoff)
+    }
+
+    func hasSameContext(as other: Self) -> Bool {
+        repeatMode == other.repeatMode && ended == other.ended && songsHandoff == other.songsHandoff && queue == other.queue
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.position == rhs.position && lhs.hasSameContext(as: rhs)
     }
 
     var isValid: Bool {
@@ -68,7 +79,14 @@ struct PlaybackSnapshot: Codable, Equatable {
 struct PlaybackSnapshotStore {
     private enum StoreError: Error { case invalidSnapshot }
 
+    // A fresh revision per full write makes stale progress harmless, even on the same song.
+    private struct Progress: Codable {
+        let revision: UUID
+        let position: Double
+    }
+
     let url: URL
+    var progressURL: URL { url.deletingPathExtension().appendingPathExtension("progress.json") }
 
     static var local: Self {
         .init(url: URL.applicationSupportDirectory
@@ -80,14 +98,36 @@ struct PlaybackSnapshotStore {
         let data: Data
         do { data = try Data(contentsOf: url) }
         catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
-        let snapshot = try JSONDecoder().decode(PlaybackSnapshot.self, from: data)
-        return snapshot.isValid ? snapshot : nil
+        var snapshot = try JSONDecoder().decode(PlaybackSnapshot.self, from: data)
+        guard snapshot.isValid else { return nil }
+        if let revision = snapshot.revision, snapshot.queue.current != nil, !snapshot.ended,
+           let data = try? Data(contentsOf: progressURL),
+           let progress = try? JSONDecoder().decode(Progress.self, from: data),
+           progress.revision == revision, progress.position.isFinite, progress.position >= 0 {
+            snapshot.position = progress.position
+        }
+        return snapshot
     }
 
-    func save(_ snapshot: PlaybackSnapshot) throws {
+    @discardableResult
+    func save(_ snapshot: PlaybackSnapshot, replacing previous: PlaybackSnapshot? = nil) throws -> PlaybackSnapshot {
         guard snapshot.isValid else { throw StoreError.invalidSnapshot }
-        let data = try JSONEncoder().encode(snapshot)
+        var saved = snapshot
+        if let previous, let revision = previous.revision, snapshot.queue.current != nil,
+           !snapshot.ended, snapshot.hasSameContext(as: previous) {
+            let progress = Progress(revision: revision, position: snapshot.position)
+            do {
+                try JSONEncoder().encode(progress).write(to: progressURL, options: .atomic)
+                saved.revision = revision
+                return saved
+            } catch {
+                // Fall back to a complete checkpoint if the progress file cannot be written.
+            }
+        }
+        saved.revision = UUID()
+        let data = try JSONEncoder().encode(saved)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try data.write(to: url, options: .atomic)
+        return saved
     }
 }
