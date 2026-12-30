@@ -64,6 +64,11 @@ public struct ListeningLibrary: Codable, Equatable, Sendable {
         playlists.first { $0.id == id }
     }
 
+    mutating func mergeFavorites(_ ids: [UUID]) {
+        var known = Set(favorites)
+        favorites.insert(contentsOf: ids.filter { known.insert($0).inserted }, at: 0)
+    }
+
     public mutating func toggleFavorite(_ id: UUID) {
         if let index = favorites.firstIndex(of: id) { favorites.remove(at: index) }
         else { favorites.insert(id, at: 0) }

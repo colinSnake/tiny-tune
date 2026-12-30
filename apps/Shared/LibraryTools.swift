@@ -75,6 +75,8 @@ struct LibraryToolsMenu: View {
                 }
             }
             Button("Library Health", systemImage: "waveform.badge.magnifyingglass") { open(.health) }
+            Button("Playlist Backup and Restore", systemImage: "square.and.arrow.up.on.square") { open(.backup) }
+                .disabled(!app.listeningAvailable)
         } label: {
             Label("Library Tools", systemImage: "ellipsis.circle").labelStyle(.iconOnly)
         }
@@ -274,6 +276,100 @@ struct HealthView: View {
             result = report
             request = nil
             issue = LibraryHealth.Issue.allCases.first { report?.issues[$0]?.isEmpty == false } ?? .duplicate
+        }
+    }
+}
+
+struct PlaylistTransferView: View {
+    let app: AppState
+    @State private var choosing = false
+    @State private var busy = false
+    @State private var exportURL: URL?
+    @State private var preview: PlaylistBackup.Preview?
+    @State private var message: LocalizedStringKey?
+
+    var body: some View {
+        CatalogScroll {
+            Text("Playlist Backup and Restore").font(.title2.bold())
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Export Favorites and Playlists", systemImage: "square.and.arrow.up").font(.headline)
+                Text("The JSON file includes titles, artists, albums, durations and local IDs. It excludes audio, file paths, lyrics and listening history.")
+                    .font(.subheadline).foregroundStyle(TuneTheme.secondary)
+                Button("Create Backup") { export() }.buttonStyle(.borderedProminent)
+                if let exportURL {
+                    ShareLink(item: exportURL) { Label("Save or Share Backup", systemImage: "square.and.arrow.up") }
+                    #if os(macOS)
+                    Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([exportURL]) }
+                    #endif
+                    Text("Save this temporary file to another location.").font(.caption)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding().tuneCard()
+            VStack(alignment: .leading, spacing: 12) {
+                Label("Restore on This Device", systemImage: "square.and.arrow.down").font(.headline)
+                Text("Import your music first, then choose a backup. Only matching songs will be added. Playlists with the same name will merge without reordering existing songs.")
+                    .font(.subheadline).foregroundStyle(TuneTheme.secondary)
+                Button("Choose Backup…") { choosing = true }
+                if let preview {
+                    let additions = preview.additions(to: app.listening)
+                    Divider()
+                    Text("Matched: \(preview.matched) · Not found: \(preview.unmatched) · Ambiguous: \(preview.ambiguous)")
+                    Text("New favorites: \(additions.favorites) · New playlists: \(additions.playlists) · Songs added to playlists: \(additions.entries)")
+                    ForEach(Array(preview.names.prefix(8).enumerated()), id: \.offset) { _, name in
+                        Text(name).font(.caption)
+                    }
+                    HStack {
+                        Button("Cancel") { self.preview = nil }
+                        Button("Confirm Merge") {
+                            if app.editListening({ preview.merge(into: &$0) }) {
+                                self.preview = nil
+                                message = "Merged on this device."
+                            }
+                        }.buttonStyle(.borderedProminent)
+                            .disabled(!app.canImport || additions == (0, 0, 0))
+                    }
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading).padding().tuneCard()
+            if busy { ProgressView() }
+            if let message { Text(message).foregroundStyle(TuneTheme.secondary) }
+        }
+        .disabled(busy || !app.listeningAvailable)
+        .onChange(of: app.index.revision) { preview = nil }
+        .fileImporter(isPresented: $choosing, allowedContentTypes: [.json]) { selection in
+            guard case let .success(url) = selection else { return }
+            let catalog = app.snapshot, revision = app.index.revision
+            busy = true
+            message = nil
+            preview = nil
+            Task {
+                defer { busy = false }
+                do {
+                    let plan = try await Task.detached(priority: .userInitiated) {
+                        try PlaylistBackup.preview(file: url, catalog: catalog)
+                    }.value
+                    if revision == app.index.revision { preview = plan }
+                    else { message = "The library changed. Choose the backup again." }
+                } catch { message = "Cannot read this backup. Choose a valid JSON backup created by Tinytune." }
+            }
+        }
+    }
+
+    private func export() {
+        let catalog = app.snapshot, lists = app.listening
+        busy = true
+        message = nil
+        exportURL = nil
+        Task {
+            defer { busy = false }
+            do {
+                exportURL = try await Task.detached(priority: .userInitiated) {
+                    let bytes = try PlaylistBackup(library: lists, catalog: catalog).data()
+                    let folder = FileManager.default.temporaryDirectory.appending(path: "TinytunePlaylistExport", directoryHint: .isDirectory)
+                    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                    let file = folder.appending(component: "听页歌单.json")
+                    try bytes.write(to: file, options: .atomic)
+                    return file
+                }.value
+            } catch { message = "Could not create the backup. Check available storage and playlist size." }
         }
     }
 }

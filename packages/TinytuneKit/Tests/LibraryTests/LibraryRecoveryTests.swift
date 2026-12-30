@@ -5,6 +5,49 @@ import Foundation
 import XCTest
 
 final class LibraryRecoveryTests: XCTestCase {
+    private func song(album: String) -> Track {
+        .init(rootID: UUID(), path: RelativeAudioPath("Sample.wav")!,
+              metadata: .init(title: "Sample", artist: "Singer", albumArtist: nil, album: album),
+              duration: 90)
+    }
+
+    func testBackupFileReservesExactIDsAndSkipsContestedMatches() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let file = directory.appending(path: "backup.json")
+        let a = song(album: "First"), b = song(album: "Second")
+        let otherA = song(album: "First"), otherB = song(album: "Second")
+        for sources in [[a, b], [b, a]] {
+            var lists = ListeningLibrary()
+            for source in sources { lists.toggleFavorite(source.id) }
+            let list = try XCTUnwrap(lists.create("Travel"))
+            lists.add(sources.map(\.id), to: list)
+            try PlaylistBackup(library: lists, catalog: .init(tracks: sources)).data().write(to: file)
+
+            for (catalog, expected) in [([otherA], [UUID]()), ([a], [a.id]),
+                                        ([otherA, otherB], sources.map { $0.id == a.id ? otherA.id : otherB.id })] {
+                let plan = try PlaylistBackup.preview(file: file, catalog: .init(tracks: catalog))
+                XCTAssertEqual(plan.matched, expected.count)
+                XCTAssertEqual(plan.ambiguous, 2 - expected.count)
+                XCTAssertEqual(plan.unmatched, 0)
+                XCTAssertEqual(plan.favorites, Array(expected.reversed()))
+                var restored = ListeningLibrary()
+                let additions = plan.additions(to: restored)
+                XCTAssertEqual(additions.favorites, expected.count)
+                XCTAssertEqual(additions.entries, expected.count)
+                XCTAssertEqual(additions.playlists, expected.isEmpty ? 0 : 1)
+                plan.merge(into: &restored)
+                XCTAssertTrue(plan.additions(to: restored) == (0, 0, 0))
+                plan.merge(into: &restored)
+                XCTAssertEqual(restored.favorites, Array(expected.reversed()))
+                XCTAssertEqual(restored.playlists.first?.songIDs ?? [], expected)
+                XCTAssertEqual(restored.playlists.count, expected.isEmpty ? 0 : 1)
+                print("Backup restore: matched=\(plan.matched) ambiguous=\(plan.ambiguous) preview=\(plan.favorites.count) saved=\(restored.favorites.count)")
+            }
+        }
+    }
+
     private func silence(at url: URL, seconds: Int) throws {
         let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8000, channels: 1))
         let frames = AVAudioFrameCount(seconds * 8000)

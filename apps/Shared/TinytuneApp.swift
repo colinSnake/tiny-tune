@@ -659,6 +659,8 @@ private struct DestinationContent: View {
         #endif
         case .health:
             browsingDetail { HealthView(app: app, showSources: sources) }
+        case .backup:
+            browsingDetail { PlaylistTransferView(app: app) }
         case .player:
             #if os(iOS)
             NowPlayingView(app: app, showQueue: queue, showSources: sources)

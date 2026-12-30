@@ -41,6 +41,30 @@ final class LibraryExpansionTests: XCTestCase {
         XCTAssertEqual(library.lyricOffset(for: ids[0]), 0)
     }
 
+    func testBackupRemapsAcrossDevicesWithoutGuessingOrOverwriting() throws {
+        let source = [song("A"), song("B"), song("C")]
+        let other = [song("A"), song("B"), song("B"), song("C", "A", 100)]
+        var library = ListeningLibrary()
+        library.toggleFavorite(source[0].id)
+        let id = try XCTUnwrap(library.create("Road"))
+        library.add(source.map(\.id), to: id)
+        let data = try PlaylistBackup(library: library, catalog: .init(tracks: source)).data()
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains(".wav"))
+        let preview = try PlaylistBackup.preview(data: data, catalog: .init(tracks: other))
+        XCTAssertEqual(preview.matched, 1)
+        XCTAssertEqual(preview.ambiguous, 1)
+        XCTAssertEqual(preview.unmatched, 1)
+        var dest = ListeningLibrary()
+        let target = try XCTUnwrap(dest.create("road", firstSong: other[1].id))
+        preview.merge(into: &dest)
+        preview.merge(into: &dest)
+        XCTAssertEqual(dest.favorites, [other[0].id])
+        XCTAssertEqual(dest.playlist(target)?.songIDs, [other[1].id, other[0].id])
+        XCTAssertEqual(dest.playlists.count, 1)
+        XCTAssertThrowsError(try PlaylistBackup.preview(data: Data(), catalog: .init()))
+        XCTAssertEqual(Set(LibraryHealth.suspectedDuplicates(other)), Set(other[1...2]))
+    }
+
     @MainActor
     func testScanReuseRechecksScopeChangesAndCacheDamage() async throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

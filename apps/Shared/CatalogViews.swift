@@ -16,7 +16,7 @@ enum Facet: String, CaseIterable, Identifiable {
 }
 
 enum Page: Hashable {
-    case artist(String), album(String), personal(PersonalList), health, player
+    case artist(String), album(String), personal(PersonalList), health, backup, player
     #if os(iOS)
     case bluetoothLyrics
     #endif
