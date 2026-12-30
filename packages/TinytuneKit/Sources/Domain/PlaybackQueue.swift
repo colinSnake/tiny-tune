@@ -2,6 +2,53 @@ import Foundation
 
 public enum RepeatMode: String, Codable, CaseIterable, Sendable { case off, all, one }
 
+public struct ShuffleHints: Sendable {
+    public let artists: [UUID: String]
+    public let preferred: Set<UUID>
+
+    public init(artists: [UUID: String] = [:], preferred: Set<UUID> = []) {
+        self.artists = artists
+        self.preferred = preferred
+    }
+
+    // Preserve randomness inside each priority band. Hold consecutive songs by one artist
+    // until a different artist is available, without scanning the remaining queue repeatedly.
+    func arrange(_ songs: [UUID], after previous: UUID?) -> [UUID] {
+        guard !songs.isEmpty else { return [] }
+        let ordered = preferred.isEmpty ? songs :
+            songs.filter { preferred.contains($0) } + songs.filter { !preferred.contains($0) }
+        guard !artists.isEmpty else { return ordered }
+        var last = previous.flatMap { artists[$0] }
+        var waiting: [UUID] = []
+        var result: [UUID] = []
+        for song in ordered {
+            let artist = artists[song]
+            if let artist, artist == last {
+                waiting.append(song)
+            } else {
+                result.append(song)
+                last = artist
+                if let next = waiting.popLast() {
+                    result.append(next)
+                    last = artists[next]
+                }
+            }
+        }
+        // A cluster at the very end can still fit between earlier, different artists.
+        // Fill those gaps in one pass, preserving the chosen opening song.
+        guard !waiting.isEmpty, let last else { return result }
+        var repaired: [UUID] = []
+        for id in result {
+            if !repaired.isEmpty, artists[id] != last, repaired.last.flatMap({ artists[$0] }) != last,
+               let alternate = waiting.popLast() {
+                repaired.append(alternate)
+            }
+            repaired.append(id)
+        }
+        return repaired + waiting.reversed()
+    }
+}
+
 /// One playback sequence anchored to a snapshot of its source order.
 public struct PlaybackQueue: Codable, Equatable, Sendable {
     private static let historyLimit = 4_096
@@ -11,6 +58,9 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
     public private(set) var history: [UUID]
     public private(set) var isShuffled: Bool
     public private(set) var hasManualOrder = false
+    private var appliedRecentHistory = false
+    // Explicit requests made before entering shuffle override the history filter.
+    private var placements: [UUID: Placement] = [:]
     private var pending: [UUID]
     // Stack, nearest replay item last. Separate from pending so rewinding doesn't drain a new round.
     private var replay: [UUID]
@@ -25,6 +75,14 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
         history = []
         replay = []
         isShuffled = false
+    }
+
+    /// Shuffle the entire collection, including the first song, without changing its source order.
+    package init(shuffling ids: [UUID], recent: [UUID], hints: ShuffleHints = .init()) {
+        self.init(ids: ids)
+        current = nil
+        setShuffle(true, recent: recent, hints: hints)
+        if !pending.isEmpty { current = pending.removeFirst() }
     }
 
     /// Version 1 knew only the source order and cursor; it cannot recover actual history.
@@ -50,8 +108,17 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
         history = try values.decode([UUID].self, forKey: .history)
         isShuffled = try values.decode(Bool.self, forKey: .isShuffled)
         hasManualOrder = try values.decodeIfPresent(Bool.self, forKey: .hasManualOrder) ?? false
+        appliedRecentHistory = try values.decodeIfPresent(Bool.self, forKey: .appliedRecentHistory) ?? false
+        if let saved = try values.decodeIfPresent([UUID: Placement].self, forKey: .placements) {
+            placements = saved
+        } else if hasManualOrder && !isShuffled {
+            // Older queues only reveal explicit replays by their overlap with history.
+            let played = Set(history)
+            for id in pending where played.contains(id) { placements[id] = id == pending.first ? .next : .last }
+        }
         let members = Set(ids)
         let future = Set(pending)
+        placements = placements.filter { future.contains($0.key) }
         let roundAnchor = replay.first ?? current
         guard ids.count == members.count, pending.count == future.count, future.isSubset(of: members),
               history.count + replay.count <= Self.historyLimit,
@@ -77,7 +144,7 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
         !replay.isEmpty || !pending.isEmpty || (mode == .all && current != nil)
     }
 
-    public enum Placement: Sendable { case next, last }
+    public enum Placement: String, Codable, Sendable { case next, last }
 
     /// An explicit edit works on the visible, deduplicated tail, including any forward replay.
     /// Preserve the actual listening history and never start playback as a side effect.
@@ -93,10 +160,12 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
         pending = tail
         hasManualOrder = true
         if isShuffled {
+            placements.removeValue(forKey: id)
             // Keep the source order available when shuffle is turned off.
             if !ids.contains(id) { ids.append(id) }
         } else {
             // Keep skipped and past songs reachable without returning them to Up Next.
+            placements[id] = placement
             let future = Set(tail)
             ids.removeAll { $0 == current || future.contains($0) }
             if let current { ids.append(current) }
@@ -105,31 +174,74 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
         return true
     }
 
-    public mutating func setShuffle(_ enabled: Bool) {
+    public mutating func setShuffle(_ enabled: Bool, recent: [UUID] = [], hints: ShuffleHints = .init()) {
         var rng = SystemRandomNumberGenerator()
-        setShuffle(enabled, using: &rng)
+        setShuffle(enabled, recent: recent, hints: hints, using: &rng)
     }
 
-    public mutating func setShuffle(_ enabled: Bool, using rng: inout some RandomNumberGenerator) {
+    public mutating func setShuffle(_ enabled: Bool, recent: [UUID] = [], hints: ShuffleHints = .init(), using rng: inout some RandomNumberGenerator) {
         guard isShuffled != enabled else { return }
         isShuffled = enabled
         replay = []
+        appliedRecentHistory = enabled
         if enabled {
-            pending = ids.filter { $0 != current }.shuffled(using: &rng)
+            let played = Set(history)
+            // Rewinding to a requeued song may put the current ID in the pending tail.
+            if let current { placements.removeValue(forKey: current) }
+            let requests = placements.isEmpty ? [] : pending.filter { placements[$0] != nil }
+            pending = ids.filter { $0 != current && !played.contains($0) && placements[$0] == nil }.shuffled(using: &rng)
+            deferRecentTracks(recent, hints: hints, after: requests.last { placements[$0] == .next } ?? current)
+            if !requests.isEmpty {
+                pending = requests.filter { placements[$0] == .next } + pending + requests.filter { placements[$0] == .last }
+            }
         } else if let current, let index = ids.firstIndex(of: current) {
             pending = Array(ids.dropFirst(index + 1))
         } else {
             pending = ids
         }
+        prunePlacements()
+    }
+
+    // Recent IDs are newest first. Keep the random order within each group. If every
+    // candidate was played recently, give the older half a chance to play first.
+    private mutating func deferRecentTracks(_ recent: [UUID], hints: ShuffleHints, after anchor: UUID?) {
+        guard pending.count > 1 else { return }
+        let candidates = Set(pending)
+        let matching = recent.filter { candidates.contains($0) }
+        guard !matching.isEmpty else { pending = hints.arrange(pending, after: anchor); return }
+        let count = matching.count == pending.count ? matching.count / 2 : matching.count
+        let deferred = Set(matching.prefix(count))
+        let first = hints.arrange(pending.filter { !deferred.contains($0) }, after: anchor)
+        pending = first + hints.arrange(pending.filter { deferred.contains($0) }, after: first.last ?? anchor)
+    }
+
+    /// Upgrade only untouched legacy shuffles. Future launches must restore the exact saved order.
+    package mutating func updateLegacyShuffle(recent: [UUID]) {
+        guard isShuffled, !appliedRecentHistory else { return }
+        appliedRecentHistory = true
+        guard !hasManualOrder, replay.isEmpty else { return }
+        deferRecentTracks(recent, hints: .init(), after: current)
+    }
+
+    /// A row selection in the same shuffle consumes only that song, even late in the queue.
+    package mutating func pickInShuffle(_ id: UUID, from order: [UUID]) -> Bool {
+        guard isShuffled, !hasManualOrder, !pending.isEmpty || !replay.isEmpty,
+              ids.count == order.count, ids.contains(id),
+              ids == order || Set(ids) == Set(order) else { return false }
+        ids = order
+        pending = upcoming.filter { $0 != id }
+        replay = []
+        select(id)
+        return true
     }
 
     /// Switch the pending sequence to a new collection while retaining reachable playback history.
-    package func replacingSourceOrder(with ids: [UUID]) -> PlaybackQueue? {
+    package func replacingSourceOrder(with ids: [UUID], recent: [UUID] = [], hints: ShuffleHints = .init()) -> PlaybackQueue? {
         guard let current, ids.contains(current) else { return nil }
         var replacement = PlaybackQueue(ids: ids, start: current)
         let missing = Set(history).subtracting(replacement.ids)
         replacement.history = Self.prunedPath(history, removing: missing, adjacentTo: current)
-        replacement.setShuffle(isShuffled)
+        replacement.setShuffle(isShuffled, recent: recent, hints: hints)
         return replacement
     }
 
@@ -276,6 +388,7 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
 
     public mutating func removeTracks(_ removed: Set<UUID>) {
         guard !removed.isEmpty else { return }
+        defer { prunePlacements() }
         if let current, removed.contains(current) {
             // A removed current track leaves only its effective unplayed tail.
             pending = upcoming.filter { !removed.contains($0) }
@@ -305,7 +418,14 @@ public struct PlaybackQueue: Codable, Equatable, Sendable {
         return retained
     }
 
+    private mutating func prunePlacements() {
+        guard !placements.isEmpty else { return }
+        let remaining = Set(pending)
+        placements = placements.filter { remaining.contains($0.key) }
+    }
+
     private mutating func select(_ id: UUID) {
+        prunePlacements()
         if let current, current != id {
             history.append(current)
             if history.count > Self.historyLimit { history.removeFirst() }

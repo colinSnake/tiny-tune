@@ -40,7 +40,9 @@ public final class Player {
     public private(set) var sleepTimer: SleepTimer?
     @ObservationIgnored private var sleepTask: Task<Void, Never>?
     @ObservationIgnored public var onPlaybackStarted: ((UUID) -> Void)?
+    @ObservationIgnored public var shuffleHints: () -> ShuffleHints = { .init() }
     @ObservationIgnored private var interruption = InterruptionResume()
+    @ObservationIgnored public var recentTrackIDs: () -> [UUID] = { [] }
     public var exhaustedCandidates: Bool { retryDirection != nil }
     public var volume: Double = 1 { didSet { engine.volume = Float(max(0, min(1, volume))) } }
 
@@ -111,6 +113,7 @@ public final class Player {
         let available = Dictionary(libraryTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var restored = saved.queue
         restored.removeTracks(Set(restored.ids.filter { available[$0] == nil }))
+        restored.updateLegacyShuffle(recent: recentTrackIDs())
         queue = restored
         current = restored.current.flatMap { available[$0] }
         tracks = Dictionary(uniqueKeysWithValues: restored.ids.compactMap { id in available[id].map { (id, $0) } })
@@ -272,8 +275,7 @@ public final class Player {
     }
 
     public func playAll(_ collection: [Track], allowsSongsHandoff: Bool = false) {
-        guard let first = collection.first else { return }
-        replaceQueue(with: collection, startingAt: first, allowsSongsHandoff: allowsSongsHandoff)
+        replaceQueue(with: collection, startingAt: nil, allowsSongsHandoff: allowsSongsHandoff)
     }
 
     /// Activating the paused song from any list resumes its existing queue.
@@ -309,24 +311,42 @@ public final class Player {
         let collection = request.tracks.filter {
             $0.id == anchor || (!request.unavailableSourceIDs.contains($0.rootID) && !handoff.checkpoint.excludedTrackIDs.contains($0.id))
         }
-        guard let replacement = queue.replacingSourceOrder(with: collection.map(\.id)) else { return false }
+        guard let replacement = queue.replacingSourceOrder(with: collection.map(\.id), recent: recentTrackIDs(), hints: queue.isShuffled ? shuffleHints() : .init()) else { return false }
         songsHandoff = nil
         queue = replacement
         tracks = Dictionary(collection.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         return true
     }
 
-    private func replaceQueue(with collection: [Track], startingAt track: Track, allowsSongsHandoff: Bool) {
-        let selections = collection.contains(where: { $0.id == track.id }) ? collection : [track]
+    private func replaceQueue(with collection: [Track], startingAt selection: Track?, allowsSongsHandoff: Bool) {
+        guard let start = selection ?? collection.first else { return }
+        let selections = collection.contains(where: { $0.id == start.id }) ? collection : [start]
+        let ids = selections.map(\.id)
+        if mode == .shuffle, selection == nil {
+            var recent = recentTrackIDs()
+            if let current = queue.current {
+                recent.removeAll { $0 == current }
+                recent.insert(current, at: 0)
+            }
+            queue = PlaybackQueue(shuffling: ids, recent: recent, hints: shuffleHints())
+        } else if !queue.pickInShuffle(start.id, from: ids) {
+            queue = PlaybackQueue(ids: ids, start: start.id)
+            queue.setShuffle(mode == .shuffle, recent: recentTrackIDs(), hints: mode == .shuffle ? shuffleHints() : .init())
+        }
         tracks = Dictionary(selections.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var replacement = PlaybackQueue(ids: selections.map(\.id), start: track.id)
-        replacement.setShuffle(mode == .shuffle)
-        queue = replacement
         songsHandoff = allowsSongsHandoff ? SongsHandoff() : nil
-        load(track)
+        load(selection ?? queue.current.flatMap { tracks[$0] } ?? start)
     }
 
     public func next() {
+        // A second tap advances the unresolved cursor. Keep the last valid target at the end.
+        if var pending = navigation, pending.direction == .next ||
+            (pending.direction == .automatic && pending.cursor.selectedID != current?.id) {
+            guard let id = pending.cursor.next(), let track = tracks[id] else { return }
+            navigation = pending
+            openItem(track, from: 0)
+            return
+        }
         navigate(.next, sound: current == nil || wantsSound || phase == .failed)
     }
 
@@ -477,8 +497,8 @@ public final class Player {
         }
         let shuffles = nextMode == .shuffle
         if queue.isShuffled != shuffles {
-            cancelNavigation()
-            queue.setShuffle(shuffles)
+            // The cursor still owns its original order until the selected item opens.
+            queue.setShuffle(shuffles, recent: recentTrackIDs(), hints: shuffles ? shuffleHints() : .init())
             updateUpcoming()
         }
         mode = nextMode
@@ -630,6 +650,9 @@ public final class Player {
                     return
                 }
                 queue = selected
+                if queue.isShuffled != (mode == .shuffle) {
+                    queue.setShuffle(mode == .shuffle, recent: recentTrackIDs(), hints: mode == .shuffle ? shuffleHints() : .init())
+                }
                 if sleepTimer == .trackEnd, current?.id != id { setSleepTimer(nil) }
                 current = track
                 position = 0

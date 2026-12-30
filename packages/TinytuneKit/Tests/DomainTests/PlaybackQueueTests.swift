@@ -3,6 +3,36 @@ import Foundation
 import XCTest
 
 final class PlaybackQueueTests: XCTestCase {
+    func testShufflePreservesExplicitRequeueOfPlayedSongs() throws {
+        let songs = (0..<6).map { _ in UUID() }
+        var queue = PlaybackQueue(ids: songs)
+        for _ in 0..<3 { queue.advance(mode: .off, automatic: false) }
+        queue.enqueue(songs[0], at: .next)
+        queue.enqueue(songs[2], at: .last)
+        queue = try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue))
+        queue.setShuffle(true, recent: Array(songs.prefix(4).reversed()))
+        XCTAssertEqual(queue.upcoming.first, songs[0])
+        XCTAssertEqual(queue.upcoming.last, songs[2])
+        XCTAssertEqual(Set(queue.upcoming), [songs[0], songs[2], songs[4], songs[5]])
+        XCTAssertEqual(queue.upcoming.count, 4)
+        queue.setShuffle(false)
+        queue.setShuffle(true)
+        XCTAssertEqual(queue.upcoming.first, songs[0])
+        XCTAssertEqual(queue.upcoming.last, songs[2])
+    }
+
+    func testRewindToManuallyRequeuedSongCannotDuplicateCurrentOnShuffle() throws {
+        let songs = (0..<4).map { _ in UUID() }
+        var queue = PlaybackQueue(ids: songs)
+        queue.advance(mode: .off, automatic: false)
+        queue.enqueue(songs[0], at: .next)
+        XCTAssertEqual(queue.previous(), songs[0])
+        queue.setShuffle(true)
+        XCTAssertFalse(queue.upcoming.contains(songs[0]))
+        XCTAssertEqual(Set(queue.upcoming), Set(songs.dropFirst()))
+        XCTAssertEqual(try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue)), queue)
+    }
+
     func testEnqueueBuildsSilentQueueAndMovesInsteadOfDuplicating() throws {
         let a = UUID(), b = UUID(), c = UUID()
         var queue = PlaybackQueue()
@@ -111,6 +141,35 @@ final class PlaybackQueueTests: XCTestCase {
         XCTAssertEqual(left.upcoming, Array(songs.dropFirst(2)))
     }
 
+    func testShuffleDefersRecentSongsWithoutDroppingAnyFromTheRound() {
+        let songs = (0..<351).map { _ in UUID() }
+        let recent = Array(songs.prefix(91))
+        for seed in 1...12 {
+            var rng = FixtureRNG(state: UInt64(seed))
+            var queue = PlaybackQueue(ids: songs)
+            queue.setShuffle(true, recent: recent, using: &rng)
+            XCTAssertEqual(Set(queue.upcoming.prefix(260)), Set(songs.dropFirst(91)))
+            XCTAssertEqual(Set(queue.upcoming.suffix(90)), Set(recent.dropFirst()))
+            var heard = [songs[0]]
+            while let id = queue.advance(mode: .off, automatic: heard.count.isMultiple(of: 2), using: &rng) {
+                heard.append(id)
+            }
+            XCTAssertEqual(heard.count, songs.count)
+            XCTAssertEqual(Set(heard), Set(songs))
+        }
+    }
+
+    func testShuffleOfFullyRecentCollectionStartsFromOlderHalf() throws {
+        let songs = (0..<6).map { _ in UUID() }
+        var queue = PlaybackQueue(shuffling: songs, recent: [UUID()] + songs)
+        let first = try XCTUnwrap(queue.current)
+        XCTAssertEqual(Set([first] + queue.upcoming.prefix(2)), Set(songs.suffix(3)))
+        XCTAssertEqual(Set(queue.upcoming.suffix(3)), Set(songs.prefix(3)))
+        queue.setShuffle(false)
+        XCTAssertEqual(queue.ids, songs)
+        XCTAssertEqual(PlaybackQueue(shuffling: [songs[0]], recent: songs).current, songs[0])
+    }
+
     func testShuffleFinishesWithoutRepeatAndLoopsInASeparateRoundWithoutBoundaryRepeat() throws {
         let songs = (0..<6).map { _ in UUID() }
         var queue = PlaybackQueue(ids: songs, start: songs[0])
@@ -195,5 +254,25 @@ private struct FixtureRNG: RandomNumberGenerator {
         value = (value ^ (value >> 30)) &* 0xbf58476d1ce4e5b9
         value = (value ^ (value >> 27)) &* 0x94d049bb133111eb
         return value ^ (value >> 31)
+    }
+}
+
+extension PlaybackQueueTests {
+    func testShuffleHintsPreserveManualPositionsAndHistoryBands() throws {
+        let ids = (0..<9).map { _ in UUID() }
+        let artists = Dictionary(uniqueKeysWithValues: ids.enumerated().map { ($0.element, String($0.offset % 2)) })
+        for _ in 0..<30 {
+            var queue = PlaybackQueue(ids: ids)
+            queue.enqueue(ids[1], at: .next)
+            queue.enqueue(ids[8], at: .last)
+            queue.setShuffle(true, recent: [ids[6], ids[7]], hints: .init(artists: artists, preferred: [ids[2]]))
+            let upcoming = queue.upcoming
+            XCTAssertEqual(upcoming.first, ids[1])
+            XCTAssertEqual(upcoming[1], ids[2])
+            XCTAssertEqual(upcoming.last, ids[8])
+            XCTAssertEqual(Set(upcoming[5...6]), Set(ids[6...7]))
+            XCTAssertEqual(Set(upcoming), Set(ids.dropFirst()))
+            XCTAssertEqual(try JSONDecoder().decode(PlaybackQueue.self, from: JSONEncoder().encode(queue)), queue)
+        }
     }
 }

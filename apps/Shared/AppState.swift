@@ -524,7 +524,7 @@ final class AppState {
 
     func enqueue(_ track: Track, at placement: PlaybackQueue.Placement) {
         // A context menu can outlive a rescan or a track change.
-        guard let song = index.catalogTracks.first(where: { $0.id == track.id }),
+        guard let song = tracksByID[track.id],
               !unavailable.contains(song.rootID), player.enqueue(song, at: placement) else { return }
         let message = switch placement {
         case .next: String(localized: "Up next: \(song.metadata.title)", bundle: AppLanguage.bundle, locale: AppLanguage.locale)

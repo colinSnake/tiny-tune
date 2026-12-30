@@ -8,6 +8,58 @@ import XCTest
 
 final class PlaybackResumeTests: XCTestCase {
     @MainActor
+    func testChangingShuffleDuringNextKeepsTargetAndPlaybackIntent() async throws {
+        for playing in [true, false] {
+            let store = try tempStore()
+            let songs = try [track("A"), track("B"), track("C"), track("D")]
+            let audio = try fixture(store, "mode-switch")
+            let player = Player(snapshotStore: store)
+            player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+            player.playAll(songs)
+            try await wait { player.phase == .playing }
+            if !playing { player.pause() }
+            player.cyclePlaybackMode()
+            player.next()
+            XCTAssertEqual(player.phase, .loading)
+            player.cyclePlaybackMode()
+            XCTAssertEqual(player.mode, .shuffle)
+            try await wait { player.phase != .loading }
+            XCTAssertEqual(player.phase, playing ? .playing : .paused)
+            XCTAssertEqual(player.current?.id, songs[1].id)
+            XCTAssertEqual(Set(player.upcoming.map(\.id)), Set(songs.dropFirst(2).map(\.id)))
+            XCTAssertTrue(try XCTUnwrap(store.load()).queue.isShuffled)
+            player.next()
+            let expected = player.upcoming.first?.id
+            player.cyclePlaybackMode()
+            try await wait { player.phase != .loading }
+            XCTAssertEqual(player.current?.id, expected)
+            XCTAssertEqual(player.phase, playing ? .playing : .paused)
+            XCTAssertFalse(try XCTUnwrap(store.load()).queue.isShuffled)
+            player.pause()
+        }
+    }
+
+    @MainActor
+    func testRapidNextSkipsPendingTargetWithoutInventingHistory() async throws {
+        let store = try tempStore()
+        let songs = try [track("A"), track("B"), track("C")]
+        let audio = try fixture(store, "rapid")
+        let player = Player(snapshotStore: store)
+        player.configure { _ in PlayableResource(url: audio, retaining: audio) }
+        player.playAll(songs)
+        try await wait { player.phase == .playing }
+        player.next()
+        player.next()
+        player.next() // Extra tap at the end must not discard the last valid target.
+        try await wait { player.phase != .loading }
+        XCTAssertEqual(player.current?.id, songs[2].id)
+        XCTAssertEqual(player.phase, .playing)
+        XCTAssertEqual(try store.load()?.queue.history, [songs[0].id])
+        XCTAssertTrue(player.upcoming.isEmpty)
+        player.pause()
+    }
+
+    @MainActor
     func testTimedPausePreservesPositionAndDoesNotRecordPausedNavigation() async throws {
         let store = try tempStore()
         let audio = try fixture(store, "timed-pause")
@@ -1304,6 +1356,80 @@ final class PlaybackResumeTests: XCTestCase {
         try await wait { reopened.phase != .loading }
         XCTAssertEqual(reopened.current?.id, songs[2].id)
         XCTAssertEqual(reopened.phase, .paused)
+    }
+
+    @MainActor
+    func testShufflePlayAllAvoidsCurrentAndPickingAnotherRowKeepsTheRound() throws {
+        let store = try tempStore()
+        let songs = try (0..<8).map { try track("Song \($0)") }
+        let player = Player(snapshotStore: store)
+        player.playAll(songs)
+        player.cyclePlaybackMode()
+        player.cyclePlaybackMode()
+        player.playAll(songs)
+        let first = try XCTUnwrap(player.current)
+        XCTAssertNotEqual(first.id, songs[0].id)
+        let tail = player.upcoming
+        XCTAssertEqual(Set(([first] + tail).map(\.id)), Set(songs.map(\.id)))
+        let picked = tail[3]
+        player.play(picked, in: songs)
+        XCTAssertEqual(player.current?.id, picked.id)
+        XCTAssertEqual(player.upcoming, tail.filter { $0.id != picked.id })
+        XCTAssertEqual(try store.load()?.queue.history, [first.id])
+        let restored = Player(snapshotStore: store)
+        restored.restoreCheckpoint(tracks: songs)
+        XCTAssertEqual(restored.upcoming, player.upcoming)
+    }
+
+    @MainActor
+    func testLegacyShuffleDefersRecentSongsOnceAndRespectsManualOrderAndRewind() throws {
+        let songs = try (0..<7).map { try track("Song \($0)") }
+        var original = PlaybackQueue(ids: songs.map(\.id))
+        original.setShuffle(true)
+        let tail = original.upcoming
+        var manual = original
+        manual.enqueue(tail[0], at: .next)
+        var rewound = original
+        rewound.advance(mode: .off, automatic: true)
+        _ = rewound.previous()
+        for queue in [original, manual, rewound] {
+            let store = try tempStore()
+            let snapshot = PlaybackSnapshot(queue: queue, position: 9, repeatMode: .off)
+            var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(snapshot)) as? [String: Any])
+            var fields = try XCTUnwrap(json["queue"] as? [String: Any])
+            fields.removeValue(forKey: "appliedRecentHistory")
+            json["queue"] = fields
+            try JSONSerialization.data(withJSONObject: json).write(to: store.url)
+
+            let player = Player(snapshotStore: store)
+            player.recentTrackIDs = { [tail[0], tail[2]] }
+            player.restoreCheckpoint(tracks: songs)
+            let expected = queue == original ? [tail[1], tail[3], tail[4], tail[5], tail[0], tail[2]] : tail
+            XCTAssertEqual(player.upcoming.map(\.id), expected)
+            XCTAssertEqual(player.current?.id, songs[0].id)
+            XCTAssertEqual(player.position, 9)
+            let reopened = Player(snapshotStore: store)
+            reopened.recentTrackIDs = { [expected[0]] }
+            reopened.restoreCheckpoint(tracks: songs)
+            XCTAssertEqual(reopened.upcoming, player.upcoming)
+        }
+    }
+
+    @MainActor
+    func testShuffleHandoffAndModeSwitchDoNotReinsertHistory() throws {
+        let store = try tempStore()
+        let songs = try (0..<6).map { try track("Song \($0)") }
+        let album = Array(songs.prefix(3))
+        let player = Player(snapshotStore: store)
+        player.configure { _ in throw CocoaError(.fileNoSuchFile) }
+        player.playAll(album, allowsSongsHandoff: true)
+        player.jump(to: songs[1].id)
+        player.cyclePlaybackMode()
+        player.cyclePlaybackMode()
+        XCTAssertEqual(player.upcoming, [songs[2]])
+        player.continueInSongs(songs)
+        XCTAssertEqual(Set(player.upcoming.map(\.id)), Set(songs.dropFirst(2).map(\.id)))
+        XCTAssertEqual(try store.load()?.queue.history, [songs[0].id])
     }
 
     @MainActor
