@@ -365,6 +365,7 @@ struct ImportSheet: View {
         stat("New", change.added)
         stat("Updated", change.updated)
         stat("Unchanged", change.unchanged)
+        if draft.reusedCount > 0 { stat("Cached", draft.reusedCount) }
         if !change.missing.isEmpty { stat("Missing", change.missing.count) }
         if !change.unplayable.isEmpty { stat("Unplayable", change.unplayable.count) }
         stat("Skipped", draft.totalSkipped - change.unplayable.count)

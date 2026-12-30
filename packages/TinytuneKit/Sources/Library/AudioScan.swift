@@ -5,7 +5,7 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-public struct ScannedAudio: Sendable {
+public struct ScannedAudio: Sendable, Codable {
     public let path: RelativeAudioPath
     public let metadata: TrackMetadata
     public let duration: Double
@@ -49,6 +49,7 @@ public struct ImportDraft: Sendable {
     public let replaces: UUID?
     public let skipped: [SkipReason: SkipInfo]
     fileprivate let coverage: ScanCoverage
+    public var reusedCount: Int { coverage.reusedCount }
     public var totalSkipped: Int { skipped.values.reduce(0) { $0 + $1.count } }
 
     public init(source: SourceDraft, audio: [ScannedAudio], replaces: UUID? = nil, skipped: [SkipReason: SkipInfo] = [:]) {
@@ -79,6 +80,7 @@ private struct ScanCoverage: Sendable {
     // Only successfully enumerated directories have entries. Retain exact UTF-8 spelling.
     var children: [Data: Entries] = [:]
     var unplayable = Set<Data>()
+    var reusedCount = 0
     var accepted: [Data: FileStamp] = [:]
 
     func provesMissing(_ path: RelativeAudioPath) -> Bool {
@@ -113,15 +115,21 @@ private struct ScanCoverage: Sendable {
 }
 
 // A cheap change detector, not a content identity or a deduplication key.
-private struct FileStamp: Equatable, Sendable {
+private struct FileStamp: Equatable, Sendable, Codable {
     let size: UInt64
     let modification: Date
     let creation: Date?
     let device: UInt64?
     let inode: UInt64?
+    let changedSeconds: Int
+    let changedNanoseconds: Int
 
     init(_ file: URL) throws {
         let path = file.path(percentEncoded: false)
+        var info = stat()
+        guard lstat(path, &info) == 0 else { throw FolderError.unavailable }
+        changedSeconds = info.st_ctimespec.tv_sec
+        changedNanoseconds = info.st_ctimespec.tv_nsec
         let manager = FileManager.default
         let attributes = try manager.attributesOfItem(atPath: path)
         guard attributes[.type] as? FileAttributeType == .typeRegular,
@@ -137,6 +145,22 @@ private struct FileStamp: Equatable, Sendable {
 }
 
 public enum AudioScanner {
+    // Cache only successful inspections. Enumeration, access checks and confirmation
+    // still run on every pass, including after a restart or a cancelled preview.
+    private struct CachedEntry: Codable {
+        let stamp: FileStamp
+        let audio: ScannedAudio
+    }
+
+    private static func scanCache(_ source: SourceDraft) -> URL {
+        URL.cachesDirectory.appending(path: "TinytuneScan/v1/", directoryHint: .isDirectory)
+            .appending(component: FolderAccess.digest(source.identity) + ".plist")
+    }
+
+    public static func discardCache(for source: SourceDraft) {
+        try? FileManager.default.removeItem(at: scanCache(source))
+    }
+
     private enum InspectionError: Error { case unplayable }
 
     private static let extensions: Set<String> = ["mp3", "m4a", "aac", "wav", "flac"]
@@ -146,13 +170,26 @@ public enum AudioScanner {
                             progress: @Sendable (ScanProgress) -> Void) async throws -> ImportDraft {
         let lease = try FolderAccess.open(source.bookmark)
         try FolderAccess.checkOverlap(with: lease, sources: existing, identity: source.identity)
-        let result = try await scanDirectory(lease.directory, source: source, replaces: replaces, progress: progress)
+        let result = try await scanDirectory(lease.directory, source: source, replaces: replaces, cacheURL: scanCache(source), progress: progress)
         withExtendedLifetime(lease) {}
         return result
     }
 
     static func scanDirectory(_ directory: URL, source: SourceDraft, replaces: UUID? = nil,
-                              progress: @Sendable (ScanProgress) -> Void) async throws -> ImportDraft {
+                              cacheURL: URL? = nil, progress: @Sendable (ScanProgress) -> Void) async throws -> ImportDraft {
+        let cached = cacheURL.flatMap { url -> [CachedEntry]? in
+            guard let bytes = try? Data(contentsOf: url) else { return nil }
+            return try? PropertyListDecoder().decode([CachedEntry].self, from: bytes)
+        } ?? []
+        let old = Dictionary(cached.map { (Data($0.audio.path.rawValue.utf8), $0) }, uniquingKeysWith: { a, _ in a })
+        var checkedArtwork = Set<String>()
+        func available(_ key: String?) -> Bool {
+            guard let key else { return true }
+            if checkedArtwork.contains(key) { return true }
+            guard let file = ArtworkCache.url(for: key), ArtworkCache.isReadableThumbnail(at: file) else { return false }
+            checkedArtwork.insert(key)
+            return true
+        }
         var pending: [(URL, [String])] = [(directory, [])]
         var coverage = ScanCoverage()
         var status = ScanProgress()
@@ -197,7 +234,14 @@ public enum AudioScanner {
                             do {
                                 let url = try FolderAccess.readableFile(in: directory, at: path)
                                 let before = try localStamp(url)
-                                let entry = try await inspect(url, path: path, sourceName: source.name)
+                                let entry: ScannedAudio
+                                if let hit = old[Data(path.rawValue.utf8)], hit.stamp == before,
+                                   before.device != nil, before.inode != nil, hit.audio.duration.isFinite, hit.audio.duration > 0,
+                                   let tags = hit.audio.embeddedTags, available(hit.audio.artworkKey) {
+                                    entry = .init(path: path, metadata: .resolve(path, tags: tags, sourceName: source.name),
+                                                  duration: hit.audio.duration, artworkKey: hit.audio.artworkKey, embeddedTags: tags)
+                                    coverage.reusedCount += 1
+                                } else { entry = try await inspect(url, path: path, sourceName: source.name) }
                                 guard (try? localStamp(url)) == before else { throw FolderError.scanChanged }
                                 coverage.accepted[Data(path.rawValue.utf8)] = before
                                 audio.append(entry)
@@ -227,6 +271,18 @@ public enum AudioScanner {
         }
         try Task.checkCancellation()
         progress(status)
+        if let cacheURL {
+            let next = audio.compactMap { song in
+                coverage.accepted[Data(song.path.rawValue.utf8)].map {
+                    CachedEntry(stamp: $0, audio: song)
+                }
+            }
+            try Task.checkCancellation()
+            if let data = try? PropertyListEncoder().encode(next) {
+                try? FileManager.default.createDirectory(at: cacheURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? data.write(to: cacheURL, options: .atomic)
+            }
+        }
         return .init(source: source, audio: audio, replaces: replaces, skipped: skipped, coverage: coverage)
     }
 
@@ -514,7 +570,7 @@ public enum ArtworkCache {
         } catch { return nil }
     }
 
-    private static func isReadableThumbnail(at file: URL) -> Bool {
+    fileprivate static func isReadableThumbnail(at file: URL) -> Bool {
         guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
               CGImageSourceGetCount(source) > 0 else { return false }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) != nil

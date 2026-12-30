@@ -454,6 +454,7 @@ final class AppState {
             defer { mutatingLibrary = false }
             do {
                 let result = try await library.removeSourceChanges(source.id)
+                await Task.detached(priority: .utility) { AudioScanner.discardCache(for: source.draft) }.value
                 #if os(iOS)
                 if FolderAccess.isLocalMusic(source) {
                     UserDefaults.standard.set(true, forKey: Self.localScanAttempted)

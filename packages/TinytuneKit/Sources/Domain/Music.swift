@@ -50,7 +50,7 @@ public struct RelativeAudioPath: Hashable, Sendable, Codable {
     }
 }
 
-public struct MusicTags: Equatable, Sendable {
+public struct MusicTags: Equatable, Sendable, Codable {
     public var title: String?
     public var artist: String?
     public var albumArtist: String?
