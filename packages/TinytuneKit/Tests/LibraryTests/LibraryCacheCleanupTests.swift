@@ -64,6 +64,50 @@ final class LibraryCacheCleanupTests: XCTestCase {
         XCTAssertNotNil(CGImageSourceCreateImageAtIndex(source, 0, nil))
     }
 
+    func testFLACPictureSurvivesRescanAndLegacyNegativeCache() async throws {
+        let directory = try temporaryFolder()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appending(path: "Sample.flac")
+        let source = SourceDraft(name: "Album", identity: "FLAC", bookmark: Data())
+        let cache = directory.appending(path: ".cache")
+        let sample = try XCTUnwrap(Bundle.module.url(forResource: "Numbered", withExtension: "flac", subdirectory: "Fixtures"))
+        let bytes = try Data(contentsOf: sample)
+        let image = try pngData()
+        let key = FolderAccess.digest(image)
+        let cachedURL = try XCTUnwrap(ArtworkCache.url(for: key))
+        defer { try? FileManager.default.removeItem(at: cachedURL) }
+
+        func word(_ value: Int) -> Data {
+            withUnsafeBytes(of: UInt32(value).bigEndian) { Data($0) }
+        }
+        // Insert a front-cover picture block after the mandatory STREAMINFO block.
+        let mime = Data("image/png".utf8)
+        var picture = word(3) + word(mime.count) + mime + word(0)
+        for n in [2, 2, 32, 0, image.count] { picture.append(word(n)) }
+        picture.append(image)
+        var tagged = Data(bytes.prefix(42))
+        tagged.append(word((6 << 24) | picture.count))
+        tagged.append(picture)
+        tagged.append(bytes.dropFirst(42))
+        try tagged.write(to: url)
+        let first = try await AudioScanner.scanDirectory(directory, source: source, cacheURL: cache) { _ in }
+        XCTAssertEqual(first.audio.first?.artworkKey, key)
+        let raw = try PropertyListSerialization.propertyList(from: Data(contentsOf: cache), format: nil)
+        var old = try XCTUnwrap(raw as? [[String: Any]])
+        var audio = try XCTUnwrap(old.first?["audio"] as? [String: Any])
+        audio.removeValue(forKey: "artworkKey")
+        old[0]["audio"] = audio
+        old[0].removeValue(forKey: "checkedFLACPicture")
+        try PropertyListSerialization.data(fromPropertyList: old, format: .binary, options: 0).write(to: cache)
+        let repaired = try await AudioScanner.scanDirectory(directory, source: source, cacheURL: cache) { _ in }
+        XCTAssertEqual(repaired.reusedCount, 0)
+        XCTAssertEqual(repaired.audio.first?.artworkKey, key)
+        let next = try await AudioScanner.scanDirectory(directory, source: source, cacheURL: cache) { _ in }
+        XCTAssertEqual(next.reusedCount, 1)
+        XCTAssertEqual(next.audio.first?.artworkKey, key)
+        XCTAssertEqual(try Data(contentsOf: url), tagged)
+    }
+
     func testCancelledSweepDoesNotRemoveArtworkOrLyrics() async throws {
         let directory = try temporaryFolder()
         defer { try? FileManager.default.removeItem(at: directory) }

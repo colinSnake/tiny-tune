@@ -150,6 +150,12 @@ public enum AudioScanner {
     private struct CachedEntry: Codable {
         let stamp: FileStamp
         let audio: ScannedAudio
+        // Older scans missed native FLAC picture blocks. Retry only their negative results.
+        let checkedFLACPicture: Bool?
+
+        var needsArtworkProbe: Bool {
+            audio.artworkKey == nil && checkedFLACPicture != true && audio.path.rawValue.lowercased().hasSuffix(".flac")
+        }
     }
 
     private static func scanCache(_ source: SourceDraft) -> URL {
@@ -235,7 +241,7 @@ public enum AudioScanner {
                                 let url = try FolderAccess.readableFile(in: directory, at: path)
                                 let before = try localStamp(url)
                                 let entry: ScannedAudio
-                                if let hit = old[Data(path.rawValue.utf8)], hit.stamp == before,
+                                if let hit = old[Data(path.rawValue.utf8)], hit.stamp == before, !hit.needsArtworkProbe,
                                    before.device != nil, before.inode != nil, hit.audio.duration.isFinite, hit.audio.duration > 0,
                                    let tags = hit.audio.embeddedTags, available(hit.audio.artworkKey) {
                                     entry = .init(path: path, metadata: .resolve(path, tags: tags, sourceName: source.name),
@@ -274,7 +280,7 @@ public enum AudioScanner {
         if let cacheURL {
             let next = audio.compactMap { song in
                 coverage.accepted[Data(song.path.rawValue.utf8)].map {
-                    CachedEntry(stamp: $0, audio: song)
+                    CachedEntry(stamp: $0, audio: song, checkedFLACPicture: song.path.rawValue.lowercased().hasSuffix(".flac") ? true : nil)
                 }
             }
             try Task.checkCancellation()
@@ -426,11 +432,26 @@ public enum AudioScanner {
                                    track: ordinal(extra, iTunes: .iTunesMetadataTrackNumber, id3: .id3MetadataTrackNumber, vorbis: "TRACKNUMBER"),
                                    disc: ordinal(extra, iTunes: .iTunesMetadataDiscNumber, id3: .id3MetadataPartOfASet, vorbis: "DISCNUMBER"))
         let art = AVMetadataItem.metadataItems(from: common, filteredByIdentifier: .commonIdentifierArtwork).first
-        let artworkKey: String?
+        var artworkKey: String?
         if let art, let data = try? await art.load(.dataValue) { artworkKey = ArtworkCache.writeThumbnail(data) }
-        else { artworkKey = nil }
+        if artworkKey == nil, url.pathExtension.lowercased() == "flac" {
+            try Task.checkCancellation()
+            artworkKey = flacArtwork(url).flatMap(ArtworkCache.writeThumbnail)
+        }
         try Task.checkCancellation()
         return .init(path: path, metadata: .resolve(path, tags: tags, sourceName: sourceName), duration: duration, artworkKey: artworkKey, embeddedTags: tags)
+    }
+
+    private static func flacArtwork(_ url: URL) -> Data? {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, kAudioFileFLACType, &file) == noErr,
+              let file else { return nil }
+        defer { AudioFileClose(file) }
+        var artwork: Unmanaged<CFData>?
+        var size = UInt32(MemoryLayout.size(ofValue: artwork))
+        let status = AudioFileGetProperty(file, kAudioFilePropertyAlbumArtwork, &size, &artwork)
+        guard let data = artwork?.takeRetainedValue(), status == noErr else { return nil }
+        return data as Data
     }
 
     private static func audioAsset(at url: URL) -> AVURLAsset {
