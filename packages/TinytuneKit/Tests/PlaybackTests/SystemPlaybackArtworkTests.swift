@@ -20,9 +20,14 @@ final class SystemPlaybackArtworkTests: XCTestCase {
         }
 
         let artwork = SystemPlaybackArtwork(fallback: { nil })
+        let firstMiss = expectation(description: "first miss releases the metadata")
         let loaded = expectation(description: "system artwork loaded")
-        artwork.update(url: artworkURL) { loaded.fulfill() }
-        await fulfillment(of: [loaded], timeout: 3)
+        artwork.update(url: artworkURL) {
+            XCTAssertFalse(artwork.awaitingFirstRead)
+            if artwork.value == nil { firstMiss.fulfill() } else { loaded.fulfill() }
+        }
+        XCTAssertTrue(artwork.awaitingFirstRead)
+        await fulfillment(of: [firstMiss, loaded], timeout: 3, enforceOrder: true)
         try await writer.value
         XCTAssertNotNil(artwork.value)
     }

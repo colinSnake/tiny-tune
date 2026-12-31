@@ -18,7 +18,7 @@ final class BluetoothLyrics {
     private var delay: TimeInterval = 0
     private var split: @MainActor (String) -> [String] = { [$0] }
     private var cachedCue: (index: Int, parts: [String])?
-    private(set) var usesTitle = false
+    private(set) var usesTitle = true
     var hasTimedLyrics: Bool { document != nil }
 
     init(resolve: @escaping @MainActor (Track) async -> LyricsDocument?) {

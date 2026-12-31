@@ -1064,13 +1064,15 @@ final class PlaybackResumeTests: XCTestCase {
                 requests.append(track.id)
                 return track.id == songs[0].id ? lyrics : .parse("No timestamps")
             }
+            if enabled { player.setBluetoothLyricsDisplay(usesTitle: false, delays: [:]) { [$0] } }
         }
 
         player.playAll(songs)
+        XCTAssertNil(title(), "Wait for the first Bluetooth cover read before publishing the new track")
         try await wait { player.phase == .playing && player.seekingAvailable }
+        try await wait { artwork()?.bounds.width == 64 }
         XCTAssertEqual(title(), "Original")
         XCTAssertEqual(artist(), "Singer")
-        try await wait { artwork()?.bounds.width == 64 }
         let initialArtwork = try XCTUnwrap(artwork())
         let firstIdentity = identity()
         XCTAssertEqual(firstIdentity.0, songs[0].id.uuidString)
@@ -1118,7 +1120,8 @@ final class PlaybackResumeTests: XCTestCase {
         assertSameTrack()
         XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 0)
         player.resume()
-        try await wait { artist() == "Second line" }
+        XCTAssertEqual(artist(), "Second line")
+        XCTAssertEqual(requests, [songs[0].id])
         assertSameTrack()
         XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyPlaybackRate] as? Double, 1)
         route.latency = nil
@@ -1172,13 +1175,18 @@ final class PlaybackResumeTests: XCTestCase {
         }
         defer { player.removeTracks(Set(collection.map(\.id))) }
         player.playAll(collection)
-        func artist() -> String? {
-            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] as? String
+        func title() -> String? {
+            MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyTitle] as? String
         }
-        try await wait { player.phase == .playing && player.seekingAvailable && artist() == "First" }
+        try await wait { player.phase == .playing && player.seekingAvailable && title() == "First" }
         let count = artworkCalls.count
-        try await wait { artist() == "Next" }
+        try await wait { title() == "Next" }
         XCTAssertEqual(artworkCalls.count, count)
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPMediaItemPropertyArtist] as? String, "Singer")
+        player.pause()
+        XCTAssertEqual(title(), "Active")
+        player.resume()
+        XCTAssertEqual(title(), "Next", "Resume should publish the active cue without a transient title")
         XCTAssertEqual(requested, [active.id])
         XCTAssertEqual(player.upcoming.count, 4000)
         XCTAssertEqual(player.current?.id, active.id)

@@ -16,6 +16,7 @@ final class SystemPlaybackArtwork {
     private var url: URL?
     private var artwork: MPMediaItemArtwork?
     private var loading: Task<Void, Never>?
+    private(set) var awaitingFirstRead = false
 
     private nonisolated static let retryDelays: [Duration] = [.milliseconds(100), .milliseconds(250), .milliseconds(500)]
 
@@ -27,16 +28,28 @@ final class SystemPlaybackArtwork {
         guard self.url != url else { return }
         loading?.cancel()
         loading = nil
+        awaitingFirstRead = false
         self.url = url
         artwork = nil
         guard let url, url.isFileURL else { return }
+        awaitingFirstRead = true
         loading = Task { [weak self] in
-            let image = await Self.loadThumbnail(url)
-            guard let self, !Task.isCancelled else { return }
-            loading = nil
-            guard let image else { return }
-            artwork = Self.mediaArtwork(image)
-            onChange()
+            for attempt in 0...Self.retryDelays.count {
+                guard !Task.isCancelled else { return }
+                let image = await Task.detached(priority: .utility) { Self.readThumbnail(url) }.value
+                guard let self, !Task.isCancelled else { return }
+                awaitingFirstRead = false
+                if let image {
+                    loading = nil
+                    artwork = Self.mediaArtwork(image)
+                    onChange()
+                    return
+                }
+                // Release the fallback immediately, even if a later read repairs the cover.
+                if attempt == 0 { onChange() }
+                guard attempt < Self.retryDelays.count else { loading = nil; return }
+                do { try await Task.sleep(for: Self.retryDelays[attempt]) } catch { return }
+            }
         }
     }
 
@@ -44,17 +57,6 @@ final class SystemPlaybackArtwork {
         guard url != nil, artwork == nil, loading == nil else { return false }
         url = nil
         return true
-    }
-
-    private nonisolated static func loadThumbnail(_ url: URL) async -> CGImage? {
-        for attempt in 0...retryDelays.count {
-            guard !Task.isCancelled else { return nil }
-            let image = await Task.detached(priority: .utility) { readThumbnail(url) }.value
-            if let image { return image }
-            guard attempt < retryDelays.count else { break }
-            do { try await Task.sleep(for: retryDelays[attempt]) } catch { return nil }
-        }
-        return nil
     }
 
     private nonisolated static func readThumbnail(_ url: URL) -> CGImage? {

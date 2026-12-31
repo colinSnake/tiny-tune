@@ -761,7 +761,9 @@ public final class Player {
 
     private func tick() {
         samplePosition()
-        if bluetoothLyrics?.line(at: position, duration: duration) != publishedLyric { publishNowPlayingInfo(refreshArtwork: false) }
+        if phase == .playing, bluetoothLyrics?.line(at: position, duration: duration) != publishedLyric {
+            publishNowPlayingInfo(refreshArtwork: false)
+        }
         if phase == .playing, lastCheckpoint.map({ $0.duration(to: .now) >= .seconds(5) }) ?? true {
             persistCheckpoint()
         }
@@ -803,12 +805,17 @@ public final class Player {
     }
 
     private func publishNowPlayingInfo(refreshArtwork: Bool = true) {
-        let latency = phase == .playing && bluetoothLyrics != nil ? bluetoothOutputLatency() : nil
-        bluetoothLyrics?.update(track: latency == nil ? nil : current, outputLatency: latency ?? 0) { [weak self] in
-            self?.publishNowPlayingInfo(refreshArtwork: false)
+        let latency = bluetoothOutputLatency()
+        // Prepare lyrics alongside the audio. A pending navigation still points at the old song.
+        // Keep an already resolved document during a pause, so resume can publish the cue at once.
+        if phase != .paused || latency == nil {
+            let prepare = phase == .playing || (phase == .loading && navigation == nil)
+            bluetoothLyrics?.update(track: prepare && latency != nil ? current : nil, outputLatency: latency ?? 0) { [weak self] in
+                self?.publishNowPlayingInfo(refreshArtwork: false)
+            }
         }
-        observePosition(forLyrics: bluetoothLyrics?.hasTimedLyrics == true)
-        publishedLyric = bluetoothLyrics?.line(at: position, duration: duration)
+        observePosition(forLyrics: phase == .playing && bluetoothLyrics?.hasTimedLyrics == true)
+        publishedLyric = phase == .playing ? bluetoothLyrics?.line(at: position, duration: duration) : nil
         let now = MPNowPlayingInfoCenter.default()
         guard let current, phase != .failed else {
             systemArtwork.update(url: nil) {}
@@ -822,6 +829,16 @@ public final class Player {
         }
 
         let changedTrack = nowPlayingTrackID != current.id
+        if refreshArtwork || changedTrack {
+            systemArtwork.update(url: artworkURL(current)) { [weak self] in
+                self?.publishNowPlayingInfo(refreshArtwork: false)
+            }
+        }
+        // On Bluetooth, give the receiver a single initial cover for the new track.
+        // Only the first local read gates publication. Audio and any retries run independently.
+        if changedTrack, latency != nil, systemArtwork.awaitingFirstRead { return }
+
+        let previous = nowPlayingMetadata
         if changedTrack {
             nowPlayingTrackID = current.id
             // Bluetooth lyrics update display text but never change the media item's identity.
@@ -850,17 +867,12 @@ public final class Player {
         nowPlayingMetadata[MPNowPlayingInfoPropertyPlaybackRate] = phase == .playing ? 1.0 : 0.0
         nowPlayingMetadata[MPMediaItemPropertyPlaybackDuration] = duration
 
-        // Resolve only on an actual state/metadata refresh or track change, not on every lyric.
-        // SystemPlaybackArtwork owns the single active decode/cache and validates async results.
-        if refreshArtwork || changedTrack {
-            systemArtwork.update(url: artworkURL(current)) { [weak self] in
-                self?.publishNowPlayingInfo(refreshArtwork: false)
-            }
-        }
         let artwork = systemArtwork.value
         if nowPlayingMetadata[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork !== artwork {
             nowPlayingMetadata[MPMediaItemPropertyArtwork] = artwork
         }
+        // Route, lyric and seek callbacks can deliver the same update in succession.
+        guard !(previous as NSDictionary).isEqual(to: nowPlayingMetadata) else { return }
         now.nowPlayingInfo = nowPlayingMetadata
         #if os(macOS)
         now.playbackState = phase == .playing ? .playing : .paused

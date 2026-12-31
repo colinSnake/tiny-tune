@@ -106,16 +106,19 @@ final class AppState {
     #if os(iOS)
     struct BluetoothDisplay: Codable {
         enum Length: Int, Codable { case short = 10, standard = 14, full = 0 }
-        var usesTitle = false
+        var usesTitle = true
         var length = Length.standard
         var delays: [UUID: BluetoothLyricsDelay] = [:]
 
         private static let key = "playback.bluetoothLyrics.display"
 
         static func load() -> Self {
-            guard let data = UserDefaults.standard.data(forKey: key),
-                  let display = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-            return display
+            guard let data = UserDefaults.standard.data(forKey: key) else {
+                let initial = Self()
+                initial.save()
+                return initial
+            }
+            return (try? JSONDecoder().decode(Self.self, from: data)) ?? Self()
         }
 
         func save() {

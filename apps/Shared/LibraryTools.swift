@@ -97,8 +97,8 @@ struct BluetoothLyricsSettings: View {
             if app.bluetoothLyricsEnabled {
                 LabeledContent("Lyrics Field") {
                     Picker("Lyrics Field", selection: $app.bluetoothDisplay.usesTitle) {
-                        Text("Artist Field").tag(false)
                         Text("Title Field").tag(true)
+                        Text("Artist Field").tag(false)
                     }.labelsHidden()
                 }
                 LabeledContent("Long Lines") {
