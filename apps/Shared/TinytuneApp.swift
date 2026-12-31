@@ -51,6 +51,7 @@ struct TinytuneApp: App {
         }
         .defaultSize(width: 687, height: 144)
         .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentMinSize)
         .keyboardShortcut("l", modifiers: [.command, .shift])
         Settings {
             TuneSettings().tint(TuneTheme.accent).environment(\.locale, AppLanguage.locale)

@@ -17,14 +17,34 @@ enum FloatingLyricsFont {
 }
 
 struct FloatingLyricsDisplayStyle {
+    static let verseSpacing: CGFloat = 4
+
     let fontSize: CGFloat
     let color: Color
     let fontName: String?
     let showsNext: Bool
+    var previewFontSize: CGFloat { max(12, fontSize * 0.72) }
 
     func font(size: CGFloat) -> Font {
         guard let fontName else { return .system(size: size, weight: .semibold) }
         return .custom(fontName, size: size).weight(.semibold)
+    }
+
+    var verseHeightGuide: some View {
+        // Measure Latin glyphs and 字 with the selected font, including CJK fallback.
+        let sample = "Ag\u{5B57}"
+        return VStack(spacing: Self.verseSpacing) {
+            Text(verbatim: "\(sample)\n\(sample)\n\(sample)")
+            if showsNext {
+                Text(verbatim: sample)
+                    .font(font(size: previewFontSize))
+                    .lineLimit(1)
+            }
+        }
+        .font(font(size: fontSize))
+        .fixedSize(horizontal: false, vertical: true)
+        .hidden()
+        .accessibilityHidden(true)
     }
 }
 
@@ -71,7 +91,8 @@ struct FloatingLyricsWindow: View {
                 .opacity(showsControls ? 1 : 0)
                 .allowsHitTesting(showsControls)
                 .accessibilityHidden(!showsControls)
-            Group {
+            ZStack {
+                style.verseHeightGuide
                 if app.player.current != nil {
                     LyricsPanel(app: app)
                         .environment(\.floatingLyricsStyle, style)
@@ -87,7 +108,7 @@ struct FloatingLyricsWindow: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
         }
-        .frame(minWidth: 480, minHeight: 112)
+        .frame(minWidth: 480)
         .background {
             if showsControls {
                 RoundedRectangle(cornerRadius: 10)
@@ -347,7 +368,7 @@ struct FloatingLyricsContent: View {
     }
 
     private func verse(_ frame: FloatingLyricFrame) -> some View {
-        VStack(spacing: 4) {
+        VStack(spacing: FloatingLyricsDisplayStyle.verseSpacing) {
             if let current = frame.current {
                 Text(current)
                     .accessibilityIdentifier("floating-current-lyric")
@@ -358,7 +379,7 @@ struct FloatingLyricsContent: View {
             if let next = frame.next {
                 let standalone = frame.current == nil && !frame.showsTitle
                 Text(next)
-                    .font(style.font(size: standalone ? style.fontSize : max(12, style.fontSize * 0.72)))
+                    .font(style.font(size: standalone ? style.fontSize : style.previewFontSize))
                     .opacity(0.8)
                     .lineLimit(standalone ? nil : 1)
                     .accessibilityIdentifier("floating-next-lyric")
